@@ -95,7 +95,7 @@ jobs:
       - name: Confere SCIM com testador independente e com o Keycloak
         run: |
           pipx install -q scim2-cli==0.8.0
-          kill $(lsof -ti tcp:8150 -s tcp:listen); docker exec $(docker ps -qf ancestor=postgres:18-alpine) createdb -U panthera scim
+          kill $(lsof -ti tcp:8150 -s tcp:listen); for i in $(seq 60); do lsof -ti tcp:8150 -s tcp:listen > /dev/null || break; sleep 1; done; docker exec $(docker ps -qf ancestor=postgres:18-alpine) createdb -U panthera scim
           set -a; . /tmp/login/ambiente; . /tmp/login/scim; set +a
           node servidor.js > /tmp/login/panthera.log 2>&1 &
           node implantacao/conferir-login.js scim

@@ -6,14 +6,14 @@ import variante from '@jitl/quickjs-wasmfile-release-sync';
 
 const { codigo, estado, parametros, csv, memoria, cpuMs } = workerData;
 const q = await newQuickJSWASMModuleFromVariant(variante), rt = q.newRuntime(); rt.setMemoryLimit(memoria); rt.setMaxStackSize(512 * 1024);
-let gasto = 0, inicio = 0; rt.setInterruptHandler(() => gasto + performance.now() - inicio > cpuMs);
+let gasto = 0, inicio = 0, estourou = false; rt.setInterruptHandler(() => (estourou ||= gasto + performance.now() - inicio > cpuMs));
 const vm = rt.newContext(), espera = new Map(); let n = 0;
 /* Só conta o tempo em que o código usa o processador, não o que ele passa esperando resposta. */
 const medir = f => { inicio = performance.now(); try { return f(); } finally { gasto += performance.now() - inicio; } };
 let acabou = false; const fim = m => { if (acabou) return; acabou = true; parentPort.postMessage(m); parentPort.close(); };
-const falha = h => { let e; try { e = vm.dump(h); } catch { /* sem memória até para ler o erro */ } if (gasto >= cpuMs || e?.message === 'interrupted') return fim({ erro: `o código passou de ${cpuMs / 1000} segundos de processamento` });
+const falha = h => { let e; try { e = vm.dump(h); } catch { /* sem memória até para ler o erro */ } if (estourou) return fim({ erro: `o código passou de ${cpuMs / 1000} segundos de processamento` });
   const linha = /panthera\.js:(\d+)/.exec(e?.stack || '')?.[1], m = e && typeof e === 'object' ? `${e.name && e.name !== 'Error' ? `${e.name}: ` : ''}${e.message ?? 'erro'}` : String(e); fim({ erro: `${m}${linha > 1 ? ` (linha ${linha - 1})` : ''}`.slice(0, 500) }); };
-const andar = () => { const r = medir(() => rt.executePendingJobs()); if (r.error) falha(r.error); else if (!acabou && !espera.size) fim({ erro: 'terminou sem devolver os itens. Falta um return?' }); };
+const andar = () => { const r = medir(() => rt.executePendingJobs()); if (estourou) return falha(r.error || vm.undefined); if (r.error) falha(r.error); else if (!acabou && !espera.size) fim({ erro: 'terminou sem devolver os itens. Falta um return?' }); };
 
 const pede = vm.newFunction('pede', h => { const p = vm.newPromise(), id = ++n; espera.set(id, p); parentPort.postMessage({ pedido: vm.getString(h), id }); return p.handle; });
 const anota = vm.newFunction('anota', h => { parentPort.postMessage({ log: vm.getString(h).slice(0, 500) }); });
