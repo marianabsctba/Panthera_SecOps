@@ -95,13 +95,14 @@ A cada envio, o GitHub Actions entra por SAML e OpenID Connect em um Keycloak e 
 
 ## Feeds que buscam em outro servidor
 
-Em **Administração, Feeds de dados**, o tipo escolhe a origem. Exigem `CHAVE_SEGREDOS`. O botão **Testar** conecta e mostra os primeiros itens sem gravar nada.
+Em **Administração, Feeds de dados**, o tipo escolhe a origem. Os que guardam senha exigem `CHAVE_SEGREDOS`. O botão **Testar** conecta e mostra os primeiros itens sem gravar nada.
 
 | Origem | Como lê | Limites por rodada |
 | --- | --- | --- |
 | SFTP, FTPS ou FTP | Arquivos CSV ou JSON de uma pasta. Depois de gravar, deixa, move ou apaga | 200 arquivos de até 20 MB |
 | Caixa de e-mail (IMAP) | A mensagem ou os anexos. Senha ou OAuth 2.0 por credencial do cliente | 500 mensagens de até 25 MB |
 | Banco | Um `SELECT` no PostgreSQL, MySQL, MariaDB, SQL Server ou Oracle | 20 mil linhas |
+| JavaScript | O que o seu código buscar | 20 mil itens |
 
 Se sobrar, a leitura continua em seguida. Cada feed roda em um nó por vez.
 
@@ -118,6 +119,32 @@ SELECT id, titulo, alterado_em FROM chamados WHERE alterado_em >= :ultimo ORDER 
 Aqui a coluna de controle é `alterado_em`. Prefira `>=`: com `>`, uma linha gravada no mesmo instante da última pode ficar de fora.
 
 A cada envio, o GitHub Actions lê de um OpenSSH, um vsftpd, um Dovecot, um PostgreSQL, um MySQL, um SQL Server e um Oracle. Ainda não foram testados: Microsoft 365, Gmail, MariaDB, Oracle com TLS e servidores FTP do Windows.
+
+### Feed em JavaScript
+
+Para API que pagina, assina ou responde em um formato que os outros tipos não leem. O código devolve uma lista de objetos:
+
+```js
+const r = await http('https://api.exemplo.org/alertas?desde=' + (estado.desde || '2026-01-01'), {
+  cabecalhos: { Authorization: 'Bearer {{segredo}}' },
+});
+if (!r.ok) throw new Error('A API respondeu ' + r.status);
+
+const lista = r.json().itens;
+if (lista.length) estado.desde = lista.at(-1).data;
+return lista;
+```
+
+| No código | O que é |
+| --- | --- |
+| `http(url, { metodo, cabecalhos, corpo })` | Pedido GET, POST, PUT ou PATCH. Devolve `status`, `ok`, `cabecalhos`, `texto` e `json()` |
+| `{{segredo}}` e `{{basic:usuario}}` | A senha guardada, em cabeçalho ou corpo. O código não consegue ler o valor |
+| `estado` | O que você guardar aqui volta na próxima rodada. Só é salvo depois que tudo foi gravado, e zera se o feed mudar |
+| `parametros` | Os valores preenchidos na tela, sempre como texto |
+| `csv(texto)` e `log(...)` | Lê CSV. Escreve no resultado do teste e em **Últimas execuções** |
+| `return { itens, mais: true }` | Grava esta parte e roda de novo em seguida |
+
+Limites por rodada: 20 segundos de processamento, 4 minutos ao todo, 128 MB de memória, 200 pedidos, 20 MB por resposta e 20 mil itens. Não há `import`, `fetch`, `setTimeout` nem acesso a arquivos.
 
 ## Mapas
 

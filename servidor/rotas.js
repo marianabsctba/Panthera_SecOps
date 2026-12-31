@@ -43,8 +43,8 @@ const gravar = async (p, u, id, fn) => { await p.trabalhar(u, fn); return vistaD
 
 /* A senha guardada só continua valendo para o mesmo servidor e usuário. */
 function segredoDoFeed(antes, f, novo) {
-  if (novo) return cifrarSegredo(novo); if (!antes?.segredo) throw new Erro('Informe a senha');
-  if (antes.tipo !== f.tipo || !mesmoDestino(antes.conexao, f.conexao)) throw new Erro('O servidor ou o usuário mudou. Digite a senha de novo.'); return antes.segredo;
+  if (novo) return cifrarSegredo(novo); if (!antes?.segredo) { if (f.tipo === 'js') return undefined; throw new Erro('Informe a senha'); }
+  if (antes.tipo !== f.tipo || !mesmoDestino(antes.conexao, f.conexao)) throw new Erro(f.tipo === 'js' ? 'Os endereços permitidos mudaram. Digite a senha de novo.' : 'O servidor ou o usuário mudou. Digite a senha de novo.'); return antes.segredo;
 }
 export const ROTAS = {
   'GET inicio': async ({ p, u, quem, acesso }) => {
@@ -246,7 +246,7 @@ export const ROTAS = {
     const f = p.objeto('feed', partes[2]); if (DE_FORA.includes(f?.tipo)) { if (!f.ativo) throw new Erro('Ative o feed antes de rodar'); await p.enfileirar(p.banco, 'feed', { feed: f.id }, `feed:${f.id}`); return { naFila: true }; }
     return feeds.rodar(partes[2], corpo.conteudo); },
   'POST admin/feeds/:id/provar': async ({ p, feeds, u, partes, corpo }) => { soAdmin(u); const antes = p.objeto('feed', partes[2]), { segredoNovo, segredo: _, ...f } = corpo?.tipo ? corpo : antes || {}; if (!DE_FORA.includes(f.tipo)) throw new Erro('Este tipo de feed não tem teste');
-    f.conexao = validar(f); f.segredo = segredoDoFeed(antes, f, segredoNovo); await p.trabalhar(u, w => w.auditar('testar feed', f.nome || partes[2], `${f.conexao.servidor}:${f.conexao.porta}`)); return feeds.provar(f);
+    f.conexao = validar(f); f.segredo = segredoDoFeed(antes, f, segredoNovo); await p.trabalhar(u, w => w.auditar('testar feed', f.nome || partes[2], f.tipo === 'js' ? f.conexao.hosts.join(' ') : `${f.conexao.servidor}:${f.conexao.porta}`)); return feeds.provar(f);
   },
   'POST admin/feeds/:id/token': async ({ p, u, partes }) => { soAdmin(u); const f = p.objeto('feed', partes[2]); if (f?.tipo !== 'webhook') throw new Erro('Só feeds de webhook têm token'); const token = aleatorio(); await p.mudarMeta(async t => { await p.gravarObjeto(t, 'feed', { ...f, token: resumo(token) }); await auditar(p, t, u, 'gerar token de feed', f.nome); }); return { token }; },
   'GET admin/fluxos': async ({ p, u }) => {

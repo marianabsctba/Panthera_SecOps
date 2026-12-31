@@ -51,7 +51,7 @@ export function mapear(mapa, item) {
 }
 
 /* Estes leem de outro servidor em lotes, lembram onde pararam e exigem a chave: repetir um lote não pode duplicar. */
-export const DE_FORA = ['ftp', 'email', 'banco'], RODADA_MS = 3e5;
+export const DE_FORA = ['ftp', 'email', 'banco', 'js'], RODADA_MS = 3e5;
 const SIS = p => p.constructor.SISTEMA;
 
 export class Feeds {
@@ -83,7 +83,7 @@ export class Feeds {
     const estado = e.dados.alvo === alvo ? e.dados : { alvo, leitura: {} }, grava = async () => { if (!await b.um("UPDATE feed_estado SET dados=$2, ocupado=now()+interval '10 minutes' WHERE feed=$1 AND vez=$3 RETURNING feed", [f.id, estado, e.vez])) throw new Erro('Outro nó assumiu este feed', 409); };
     try {
       for await (const l of this.conectar(f, estado.leitura)) {
-        if (l.mais) { mais = true; break; } if (l.aviso) { r.erros.push(l.aviso); continue; }
+        if (l.mais) { mais = true; break; } if (l.aviso) { r.erros.push(l.aviso); continue; } if (l.registro) { r.erros.push(...l.registro.map(x => `registro: ${x}`)); continue; }
         const x = l.erro ? { lidos: 0, criados: 0, atualizados: 0, ignorados: 0, falhas: 1, erros: [l.erro] } : await this.receber(f, l.itens); for (const k of ['lidos', 'criados', 'atualizados', 'ignorados', 'falhas']) r[k] += x[k]; r.ignorados += l.ignorados || 0; r.erros.push(...x.erros.map(m => (l.erro ? m : `${l.origem}, ${m}`)));
         if (await l.feito(x.falhas)) r.erros.push(`${l.origem}: não deu certo em várias tentativas e não será lido de novo`); await grava(); if (Date.now() - t0 > RODADA_MS) { mais = true; break; }
       }
@@ -92,7 +92,7 @@ export class Feeds {
     if (mais) await this.p.enfileirar(b, 'feed', { feed: f.id }, `feed:${f.id}`); return this.anotar(f.id, t0, r);
   }
   /* Mostra o que viria, sem gravar nem marcar nada como lido. */
-  async provar(f) { const itens = []; if (!DE_FORA.includes(f.tipo)) throw new Erro('Este tipo de feed não tem teste'); for await (const l of this.conectar(f, {}, { teste: true })) { if (l.erro || l.aviso) throw new Erro(l.erro || l.aviso); if (l.mais) break; itens.push(...l.itens.slice(0, 3)); if (itens.length >= 3) break; } return { itens: itens.slice(0, 3), campos: [...new Set(itens.flatMap(x => (x && typeof x === 'object' ? Object.keys(x) : [])))] }; }
+  async provar(f) { const itens = []; let registro; if (!DE_FORA.includes(f.tipo)) throw new Erro('Este tipo de feed não tem teste'); for await (const l of this.conectar(f, {}, { teste: true })) { if (l.erro || l.aviso) throw new Erro(l.erro || l.aviso); if (l.mais) break; if (l.registro) { registro = l.registro; continue; } itens.push(...l.itens.slice(0, 3)); if (itens.length >= 3) break; } return { itens: itens.slice(0, 3), registro, campos: [...new Set(itens.flatMap(x => (x && typeof x === 'object' ? Object.keys(x) : [])))] }; }
   async anotar(id, t0, r) {
     const estado = r.falhas ? (r.criados + r.atualizados ? 'parcial' : 'falhou') : 'ok';
     if (id) await this.p.banco.q('INSERT INTO execucoes(feed,quando,ms,estado,lidos,criados,atualizados,falhas,detalhe) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, new Date().toISOString(), Date.now() - t0, estado, r.lidos, r.criados, r.atualizados, r.falhas, (r.erros || []).slice(0, 20).join('\n')]);

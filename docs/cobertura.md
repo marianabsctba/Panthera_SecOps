@@ -40,7 +40,7 @@ Comparação com o que a documentação pública do Archer descreve para respost
 | Exportação | Sim | CSV, XLSX e impressão pelo navegador |
 | Mala direta em Word | Sim | Modelo DOCX por aplicação, para um registro, os marcados ou a busca. Sem imagem do registro e sem trecho condicional |
 | Importação e alteração em massa | Sim | |
-| Feeds de dados | Parte | Webhook, HTTP, RSS, arquivo, SFTP, FTPS, FTP, caixa de e-mail (IMAP) e consulta a PostgreSQL, MySQL, SQL Server e Oracle. Sem JavaScript |
+| Feeds de dados | Sim | Webhook, HTTP, RSS, arquivo, SFTP, FTPS, FTP, caixa de e-mail (IMAP) e consulta a PostgreSQL, MySQL, SQL Server e Oracle. JavaScript para o que não couber nos outros |
 | Pacotes entre ambientes | Sim | Com simulação antes de aplicar |
 | API REST | Parte | API própria e um conjunto no formato usado por integrações de GRC |
 | Login único e contas pelo provedor | Sim | SAML 2.0, OpenID Connect, LDAP e SCIM 2.0 |

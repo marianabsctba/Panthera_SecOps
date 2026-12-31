@@ -6,6 +6,7 @@ import { Writable } from 'node:stream';
 import { Erro } from '../motor/base.js';
 import { interpretar } from '../motor/feeds.js';
 import { guardar, abrir } from './acesso.js';
+import { lerHosts, rodarCodigo, TETO } from './roteiro.js';
 
 export const LIMITES = { arquivo: 20e6, arquivos: 200, mensagem: 25e6, mensagens: 500, linhas: 20000, tentativas: 5, consultaMs: 120000 };
 const PORTAS = { sftp: 22, ftps: 21, ftpsi: 990, ftp: 21, imaps: 993, starttls: 143, imap: 143, postgres: 5432, mysql: 3306, sqlserver: 1433, oracle: 1521 };
@@ -14,6 +15,7 @@ const um = (v, l, nome) => { if (!l.includes(v)) throw new Erro(`Escolha ${nome}
 
 /* ---------- configuração ---------- */
 export function validar(f) {
+  if (f.tipo === 'js') return validarCodigo(f.conexao || {});
   const c = f.conexao || {}, r = { servidor: texto(c.servidor, 'o servidor', { max: 255 }), usuario: texto(c.usuario, 'o usuário') }; if (!/^[A-Za-z0-9._:-]+$/.test(r.servidor)) throw new Erro('O servidor deve ser só o nome ou o IP, sem endereço completo');
   const porta = p => { const n = c.porta === undefined || c.porta === null || c.porta === '' ? PORTAS[p] : Number(c.porta); if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Erro('A porta vai de 1 a 65535'); return n; };
   if (f.tipo === 'ftp') {
@@ -35,9 +37,13 @@ export function validar(f) {
   }
   return r;
 }
+function validarCodigo(c) {
+  const codigo = String(c.codigo || '').replaceAll('\r\n', '\n'), parametros = {}; if (!codigo.trim()) throw new Erro('Escreva o código do feed'); if (codigo.length > TETO.codigo) throw new Erro('O código passa de 100 mil caracteres');
+  for (const [k, v] of Object.entries(c.parametros || {})) { if (!/^[A-Za-z_]\w{0,59}$/.test(k)) throw new Erro(`Nome de parâmetro inválido: ${k}`); parametros[k] = String(v ?? '').slice(0, 2000); } return { codigo, hosts: lerHosts(c.hosts), parametros };
+}
 const ULTIMO = /(?<![:\w]):ultimo\b/;
 /* Trocar o destino e manter a senha guardada entregaria a senha a outro servidor. */
-export const mesmoDestino = (a, b) => ['servidor', 'porta', 'usuario', 'protocolo', 'seguranca', 'motor', 'tls', 'entrada', 'urlToken', 'cliente', 'impressao'].every(k => (a?.[k] ?? null) === (b?.[k] ?? null) || (k === 'impressao' && !a?.[k]));
+export const mesmoDestino = (a, b) => ['servidor', 'porta', 'usuario', 'protocolo', 'seguranca', 'motor', 'tls', 'entrada', 'urlToken', 'cliente', 'impressao'].every(k => (a?.[k] ?? null) === (b?.[k] ?? null) || (k === 'impressao' && !a?.[k])) && String(a?.hosts ?? '') === String(b?.hosts ?? '');
 export const cifrarSegredo = s => guardar(String(s).replaceAll('\r\n', '\n').trimEnd());
 
 /* ---------- comum ---------- */
@@ -182,8 +188,18 @@ async function* linhas(f, segredo, e, { teste }) {
   if (cheia && !falhas) yield { mais: true };
 }
 
-const LEITORES = { ftp: [arquivos, 'Servidor de arquivos'], email: [mensagens, 'Caixa de e-mail'], banco: [linhas, 'Banco'] };
+/* ---------- JavaScript ---------- */
+async function* codigo(f, segredo, e, { teste }) {
+  const c = f.conexao, antes = JSON.stringify(e.guardado ?? {}); let r;
+  try { r = await rodarCodigo({ ...c, segredo, estado: e.guardado ?? {} }); } catch (x) { if (x.logs?.length) x.message += `\n${x.logs.map(l => `registro: ${l}`).join('\n')}`; throw x; } if (r.logs.length) yield { registro: r.logs };
+  if (r.itens.length > LIMITES.linhas) throw new Erro(`O código devolveu mais de ${LIMITES.linhas.toLocaleString('pt-BR')} itens. Devolva em partes, com { itens, mais: true }.`); if (r.mais && !teste && JSON.stringify(r.estado) === antes) throw new Erro('O código pediu para continuar, mas não mudou o estado: leria a mesma coisa para sempre');
+  /* O estado só anda depois que tudo foi gravado. */
+  let falhas = 0; for (let i = 0; i < Math.max(1, r.itens.length); i += 500) yield { itens: r.itens.slice(i, i + 500), origem: 'código', feito: async n => { falhas += n; if (i + 500 < r.itens.length || !resolve(e, 'código', falhas)) return false; e.guardado = r.estado; return falhas > 0; } };
+  if (r.mais && !falhas) yield { mais: true };
+}
+
+const LEITORES = { js: [codigo, 'Código'], ftp: [arquivos, 'Servidor de arquivos'], email: [mensagens, 'Caixa de e-mail'], banco: [linhas, 'Banco'] };
 export async function* conectar(f, estado, o = {}) {
-  const [ler, quem] = LEITORES[f.tipo]; if (!f.segredo) throw new Erro('Informe a senha deste feed'); let s; try { s = abrir(f.segredo); } catch (e) { throw e.codigo ? e : new Erro('A senha guardada não abre com a CHAVE_SEGREDOS atual. Digite a senha de novo.'); }
+  const [ler, quem] = LEITORES[f.tipo]; if (!f.segredo && f.tipo !== 'js') throw new Erro('Informe a senha deste feed'); let s; try { s = f.segredo && abrir(f.segredo); } catch (e) { throw e.codigo ? e : new Erro('A senha guardada não abre com a CHAVE_SEGREDOS atual. Digite a senha de novo.'); }
   try { yield* ler({ ...f, conexao: validar(f) }, s, estado, o); } catch (e) { throw explica(e, quem); }
 }

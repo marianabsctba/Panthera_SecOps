@@ -131,6 +131,7 @@ td.direita, th.direita { text-align: right; } td.codigo { white-space: nowrap; }
 /* gráficos */
 .grafico { position: relative; } .grafico svg { display: block; width: 100%; height: auto; overflow: visible; } .grafico text { fill: var(--t2); font-size: 12px; } .grafico .grade-eixo { stroke: var(--d5); } .grafico .base { stroke: var(--d4); }
 .grafico [data-alvo] { cursor: pointer; } .grafico .faixa-toque { fill: transparent; } .grafico .faixa-toque:hover { fill: rgb(255 255 255 / 5%); }
+textarea.codigo { font: 13.5px/1.5 ui-monospace, Consolas, monospace; tab-size: 2; white-space: pre; overflow-x: auto; }
 .mapa-quadro { position: relative; } .grafico svg.mapa { overflow: hidden; border-radius: 8px; background: var(--d7); max-height: 640px; } .widget svg.mapa { max-height: 330px; } .mapa.perto { cursor: grab; touch-action: none; } .mapa path { stroke: #131316; stroke-width: 1; vector-effect: non-scaling-stroke; } .mapa [data-alvo]:hover, .mapa [data-alvo]:focus-visible { stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; outline: none; }
 .mapa .ponto circle, .mapa circle.ponto { stroke: #131316; stroke-width: 1.5; vector-effect: non-scaling-stroke; } .mapa .ponto:hover circle, .mapa .ponto:focus-visible circle { stroke: #fff; } .grafico .mapa text { fill: #131316; font-weight: 700; stroke: none; pointer-events: none; }
 .mapa-zoom { position: absolute; top: 8px; right: 8px; display: grid; gap: 4px; } .mapa-zoom .botao { min-width: 32px; } .mapa-lista { margin-top: 10px; } .mapa-lista ul { margin: 6px 0 0; padding-left: 18px; }

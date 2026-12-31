@@ -17,6 +17,7 @@ Achou uma falha? Use **Security, Report a vulnerability** neste repositório. N�
 | Página | CSP sem `unsafe-inline`, sem recurso de fora e sem `innerHTML` com dado de registro |
 | Banco | Todo valor vai como parâmetro. Nome de campo só entra no SQL se existir no metadado |
 | Fórmula | Interpretador próprio, sem `eval` |
+| Feed em JavaScript | O código roda em um motor separado (QuickJS em WebAssembly), sem acesso a arquivo, processo, variável de ambiente ou rede. Só chama os endereços da lista, e não segue desvio. Tem limite de tempo, memória e pedidos. A senha não entra no código: o servidor a põe no pedido. Só administrador escreve ou testa |
 | Exportação | Texto que começaria uma fórmula no Excel é neutralizado |
 | Modelo do Word | Macro, objeto embutido, conteúdo ligado de fora e campo que busca dado são recusados no envio e na instalação de pacote. Tamanho descompactado tem limite |
 | Documento gerado | Só traz o que a pessoa pode ler. Campo privado sai como "(restrito)". Valor do registro entra como texto puro. Cada geração fica na auditoria |
