@@ -28,6 +28,31 @@ jobs:
       - run: npm run teste
         env:
           DATABASE_URL_TESTE: postgres://panthera:so-para-o-teste@127.0.0.1:5432/panthera
+  word:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      banco:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: panthera
+          POSTGRES_PASSWORD: so-para-o-teste
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U panthera" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libreoffice-writer >/dev/null
+      - name: Gera documentos e abre no LibreOffice
+        run: node --test --test-timeout=120000 testes/documento.test.js
+        env:
+          SOFFICE: /usr/bin/soffice
+          EXIGIR_OFFICE: 1
+          DATABASE_URL_TESTE: postgres://panthera:so-para-o-teste@127.0.0.1:5432/panthera
   login:
     runs-on: ubuntu-latest
     timeout-minutes: 10

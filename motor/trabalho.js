@@ -26,6 +26,8 @@ export class Trabalho {
     if (!r || !this.p.apps.has(r.app) || (!livre && !this.p.ve(this.u, r))) throw new Erro('Registro não encontrado', 404);
     return r;
   }
+  /* Vários de uma vez, na ordem pedida. Os que a pessoa não pode ver ficam de fora. */
+  async varios(ids) { const l = [...new Set(ids)].map(Number).filter(n => Number.isSafeInteger(n) && n > 0); if (!l.length) return []; const m = new Map((await this.t.q(`SELECT ${COLUNAS} FROM registros WHERE id=ANY($1)`, [l])).map(montar).filter(r => this.p.apps.has(r.app) && this.p.ve(this.u, r)).map(r => [r.id, r])); return l.map(i => m.get(i)).filter(Boolean); }
   /* Títulos dos registros que a pessoa pode ver. */
   async titulos(ids) {
     const l = [...new Set(ids)].filter(Boolean);

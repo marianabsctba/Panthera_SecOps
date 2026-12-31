@@ -112,7 +112,9 @@ export class Consulta {
   }
   /* Eixo de agrupamento: expressão e, se for lista, o desdobramento em linhas. */
   eixo(g, i) {
-    const c = this.campo(g.campo); if (c.via) throw new Erro('Agrupe por um campo desta aplicação');
+    const c = this.campo(g.campo);
+    /* Campo do registro ligado, como o estado da instalação. Só entra o que a pessoa pode ver. */
+    if (c.via) { if (c.via.tipo !== 'ref' || !(c.tipo === 'texto' || (c.tipo === 'lista' && !c.multiplo))) throw new Erro(`Não dá para agrupar por ${c.nome}`); const d = { ...c, id: g.campo.split('.')[1] }; return { c, e: `g${i}.x`, j: ` LEFT JOIN LATERAL (SELECT DISTINCT ${c.tipo === 'lista' ? `(o.dados->'${d.id}'->>0)` : this.texto(d, 'o')} x FROM vinculos v JOIN registros o ON o.id=v.para WHERE v.de=r.id AND v.app=${this.v(this.app.id)} AND v.campo=${this.v(c.via.id)} AND ${this.acesso('o')}) g${i} ON true` }; }
     if (DATAS.includes(c.tipo)) { const parte = ESCALA[g.parte] ? g.parte : 'dia', l = `(${this.data(c)} AT TIME ZONE '${FUSO}')`; return { c, parte, e: `to_char(${parte === 'semana' ? `date_trunc('week',${l})` : l},'${ESCALA[parte]}')`, j: '' }; }
     if (c.tipo === 'lista' && !c.multiplo) return { c, e: `(r.dados->'${c.id}'->>0)`, j: '' };
     if (['lista', 'usuarios'].includes(c.tipo)) return { c, e: `g${i}.x`, j: ` LEFT JOIN LATERAL jsonb_array_elements_text(r.dados->'${c.id}') g${i}(x) ON true` };
@@ -137,7 +139,7 @@ export async function executar(w, def, { pagina = 1, tamanho = 50, max = 200, to
   if (def.agrupar?.length) return agregar(w, def);
   if (def.exibicao === 'numero') { const q = new Consulta(w, def), e = q.estatistica(), l = await w.t.um(`SELECT ${e} v FROM registros r WHERE ${q.onde()}`, q.par); return { tipo: 'numero', valor: l.v }; }
   const q = new Consulta(w, def), app = q.app, colunas = (def.colunas?.length ? def.colunas : (app.lista || [app.chave]).filter(k => p.leCaminho(w.u, app, k))).slice(0, max > 200 ? 200 : 40).map(k => q.campo(k));
-  tamanho = Math.min(Math.max(1, Math.floor(tamanho) || 50), max); pagina = Math.max(1, Math.floor(pagina) || 1);
+  tamanho = Math.min(Math.max(1, Math.floor(tamanho) || 50), def.exibicao === 'mapa' ? Math.max(max, 1000) : max); pagina = Math.max(1, Math.floor(pagina) || 1);
   const onde = q.onde(), nPar = q.par.length, ordem = q.ordem();
   const [t, ls] = await Promise.all([contar ? w.t.um(`SELECT count(*) n FROM registros r WHERE ${onde}`, q.par.slice(0, nPar)) : { n: null },
     w.t.q(`SELECT r.id,r.app,r.seq,r.versao,r.titulo,r.dados,r.criado,r.criado_por,r.atualizado,r.leitores FROM registros r WHERE ${onde} ORDER BY ${ordem} LIMIT ${tamanho} OFFSET ${(pagina - 1) * tamanho}`, q.par)]);

@@ -18,6 +18,9 @@ Achou uma falha? Use **Security, Report a vulnerability** neste repositório. N�
 | Banco | Todo valor vai como parâmetro. Nome de campo só entra no SQL se existir no metadado |
 | Fórmula | Interpretador próprio, sem `eval` |
 | Exportação | Texto que começaria uma fórmula no Excel é neutralizado |
+| Modelo do Word | Macro, objeto embutido, conteúdo ligado de fora e campo que busca dado são recusados no envio e na instalação de pacote. Tamanho descompactado tem limite |
+| Documento gerado | Só traz o que a pessoa pode ler. Campo privado sai como "(restrito)". Valor do registro entra como texto puro. Cada geração fica na auditoria |
+| Mapas | O desenho vem do próprio servidor: nenhuma coordenada sai da rede |
 | Anexo | Baixado como arquivo, nunca aberto como página. SHA-256 registrado |
 | Auditoria | Cada linha leva o resumo da anterior e o banco recusa alteração. A conferência acusa adulteração |
 

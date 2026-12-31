@@ -5,6 +5,8 @@ import { conferirAuditoria, Trabalho } from '../motor/trabalho.js';
 import { analisar, calcular, camposUsados, NOMES_FUNCOES } from '../motor/formula.js';
 import { buscaGlobal, executar } from '../motor/relatorios.js';
 import { csv, xlsx } from '../motor/planilha.js';
+import { abrirModelo, analisarModelo, exemplo, juntos, MAX_MODELO, separados, TIPO_DOCX } from '../motor/documento.js';
+import { zip } from '../motor/zip.js';
 import { DE_FORA, interpretar } from '../motor/feeds.js';
 import { cifrarSegredo, mesmoDestino, validar } from './conectores.js';
 import { vazio } from '../motor/comum/condicoes.js';
@@ -15,7 +17,15 @@ const soAdmin = u => { if (!u.admin) throw new Erro('Só administradores podem f
 const pagina = (u, x) => { if (!u.admin && !u.paginas.has(x)) throw new Erro('Seu papel não dá acesso a esta página', 403); };
 const novoId = () => `x${aleatorio(9).toLowerCase().replace(/[^a-z0-9]/g, '0')}`;
 const so = (o, ks) => Object.fromEntries(ks.filter(k => o[k] !== undefined && o[k] !== null).map(k => [k, o[k]]));
-const MAX_EXPORTA = 50000, MAX_LOTE = 500;
+const MAX_EXPORTA = 50000, MAX_LOTE = 500, MAX_DOCS = 300;
+/* Modelo do Word: quem lê a aplicação usa, a menos que o modelo seja só de alguns grupos. */
+const veMod = (p, u, m) => u.admin || (p.apps.has(m.app) && p.pode(u, m.app, 'R') && (!m.grupos?.length || m.grupos.some(g => u.grupos.has(g))));
+const modelos = (p, u) => p.listar('modelo').filter(m => p.apps.has(m.app) && veMod(p, u, m)).map(({ id, app, nome, descricao }) => ({ id, app, nome, descricao }));
+const modeloDe = (p, u, id) => { const m = p.objeto('modelo', id); if (!m || !p.apps.has(m.app) || !veMod(p, u, m)) throw new Erro('Modelo não encontrado', 404); return m; };
+const arquivoDe = async (t, m) => (await t.um('SELECT dados FROM modelos WHERE sha256=$1', [m.sha256]))?.dados || (() => { throw new Erro('O arquivo deste modelo não está no banco', 404); })();
+const gravarModelo = async (p, t, m, dados) => { if (dados) await t.q('INSERT INTO modelos VALUES($1,$2) ON CONFLICT DO NOTHING', [m.sha256, dados]); await p.gravarObjeto(t, 'modelo', m); await varrerModelos(t); };
+const varrerModelos = t => t.q("DELETE FROM modelos m WHERE NOT EXISTS (SELECT 1 FROM objetos o WHERE o.tipo='modelo' AND o.dados->>'sha256'=m.sha256)");
+const limpo = s => String(s).normalize('NFD').replace(/[^\w .-]/g, '').trim().replace(/\s+/g, '-').slice(0, 80) || 'documento';
 
 function metaPara(p, u, a) {
   const m = Plataforma.limpo(a);
@@ -44,7 +54,7 @@ export const ROTAS = {
     return {
       eu: { id: u.id, nome: u.nome, login: u.login, admin: u.admin, grupos: [...u.grupos], paginas: [...u.paginas], trocar: quem.trocar, mfa: quem.mfa, exigeMfa: quem.exigeMfa, papeis: u.papeis.map(x => p.objeto('papel', x).nome) }, direitos: u.admin ? null : u.direitos,
       apps: [...p.apps.values()].filter(a => a.tipo === 'subformulario' || p.pode(u, a.id, 'R') || p.pode(u, a.id, 'C')).map(a => metaPara(p, u, a)),
-      espacos, paineis, relatorios: relatorios(p, u), assinaturas: p.listar('assinatura').filter(a => a.dono === u.id), correio: !!p.correio, naoLidos: await naoLidos(p, u),
+      espacos, paineis, relatorios: relatorios(p, u), modelos: modelos(p, u), assinaturas: p.listar('assinatura').filter(a => a.dono === u.id), correio: !!p.correio, naoLidos: await naoLidos(p, u),
       pessoas: [...p.usuarios.values()].filter(x => x.ativo).map(x => ({ id: `u:${x.id}`, nome: x.nome, grupos: x.grupos })), grupos: p.listar('grupo').map(g => ({ id: `g:${g.id}`, nome: g.nome })), versaoMeta: p.versoes.meta,
     };
   },
@@ -55,13 +65,35 @@ export const ROTAS = {
   'DELETE tokens/:id': async ({ p, u, partes }) => { await p.banco.q('DELETE FROM tokens WHERE id=$1 AND usuario=$2', [Number(partes[1]) || 0, u.id]); await p.trabalhar(u, w => w.auditar('excluir token de API', partes[1])); return { ok: true }; },
 
   'GET busca': ({ p, u, url }) => buscaGlobal(p.ler(u), url.searchParams.get('q') || ''),
-  'POST consulta': async ({ p, u, corpo }) => { const d = corpo.id ? { ...relatorio(p, u, corpo.id), ...(corpo.texto ? { texto: corpo.texto } : {}), ...(corpo.ordem ? { ordem: corpo.ordem } : {}) } : corpo.definicao; if (!d) throw new Erro('Falta a definição da busca'); return { definicao: d, ...await executar(p.ler(u), d, corpo) }; },
+  'POST consulta': async ({ p, u, corpo }) => { const d = corpo.id ? { ...relatorio(p, u, corpo.id), ...(corpo.texto ? { texto: corpo.texto } : {}), ...(corpo.ordem ? { ordem: corpo.ordem } : {}) } : corpo.definicao; if (!d) throw new Erro('Falta a definição da busca'); return { definicao: d, ...await executar(p.ler(u), d, { pagina: corpo.pagina, tamanho: corpo.tamanho }) }; },
   'POST exportar': async ({ p, u, corpo }) => {
     const d = corpo.id ? relatorio(p, u, corpo.id) : corpo.definicao; if (!d) throw new Erro('Falta a definição da busca');
     const r = await executar(p.ler(u), d, { tamanho: MAX_EXPORTA, max: MAX_EXPORTA }), x = corpo.formato === 'xlsx';
     await p.trabalhar(u, w => w.auditar('exportar', p.app(d.app).nome, `${d.nome || 'busca'}; ${r.linhas?.length ?? r.categorias?.length ?? 1} linhas`));
     return { arquivo: x ? xlsx(r) : Buffer.from(csv(r)), nome: `${d.app}.${x ? 'xlsx' : 'csv'}`, tipo: x ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv; charset=utf-8', cortado: r.tipo === 'lista' && r.total > MAX_EXPORTA };
   },
+  /* Mala direta em Word: um registro, os marcados ou o resultado de uma busca. */
+  'POST documentos': async ({ p, u, corpo }) => {
+    const m = modeloDe(p, u, corpo.modelo), w = p.ler(u); let ids = [...new Set(arr(corpo.ids).map(Number))], total = ids.length;
+    if (corpo.definicao) { const { app, texto, filtros, logica, ordem } = corpo.definicao; if (app !== m.app) throw new Erro('Este modelo é de outra aplicação'); const r = await executar(w, { app, texto, filtros, logica, ordem, colunas: [p.app(app).chave] }, { tamanho: MAX_DOCS, max: MAX_DOCS }); ids = r.linhas.map(l => l.id); total = r.total; }
+    if (!ids.length) throw new Erro('Nenhum registro para gerar'); if (total > MAX_DOCS) throw new Erro(`São ${total} registros. O limite é ${MAX_DOCS} por vez: use um filtro.`);
+    const rs = (await w.varios(ids)).filter(r => r.app === m.app); if (rs.length !== ids.length) throw new Erro('Registro não encontrado', 404);
+    const b = await arquivoDe(p.banco, m), varios = rs.length > 1 && corpo.separados, nome = limpo(m.nome); let arquivo;
+    if (varios) { const l = []; for await (const x of separados(w, b, rs)) l.push([`${p.codigo(x.r)}-${nome}.docx`, x.arquivo]); arquivo = zip(l); } else if (rs.length === 1) arquivo = (await separados(w, b, rs).next()).value.arquivo; else arquivo = await juntos(w, b, rs);
+    await p.trabalhar(u, x => x.auditar('gerar documento', rs.length === 1 ? p.codigo(rs[0]) : p.app(m.app).nome, `${m.nome}; ${rs.length} ${rs.length === 1 ? 'registro' : 'registros'}`));
+    return { arquivo, nome: `${rs.length === 1 ? `${p.codigo(rs[0])}-` : ''}${nome}.${varios ? 'zip' : 'docx'}`, tipo: varios ? 'application/zip' : TIPO_DOCX };
+  },
+  'GET admin/modelos': async ({ p, u }) => { pagina(u, 'modelos'); return p.listar('modelo').filter(m => p.apps.has(m.app) && p.pode(u, m.app, 'R')); },
+  'PUT admin/modelos': async ({ p, u, corpo }) => {
+    pagina(u, 'modelos'); const antes = corpo.id && p.objeto('modelo', corpo.id); if (corpo.id && !antes) throw new Erro('Modelo não encontrado', 404); const app = p.app(antes?.app || corpo.app); if (app.tipo === 'subformulario') throw new Erro('Escolha uma aplicação'); p.exigir(u, app.id, 'R');
+    if (!String(corpo.nome || '').trim()) throw new Erro('Dê um nome ao modelo'); const dados = corpo.arquivo ? Buffer.from(String(corpo.arquivo), 'base64') : null; if (!dados && !antes) throw new Erro('Escolha o arquivo do Word'); if (dados?.length > MAX_MODELO) throw new Erro(`O modelo passa de ${MAX_MODELO / 1e6} MB`);
+    const a = dados && analisarModelo(p, app, dados); if (a && !a.usa.length) throw new Erro('O modelo não tem nenhum campo da aplicação. Escreva o nome do campo entre colchetes, como [Código].');
+    const m = { id: antes?.id || novoId(), app: app.id, nome: String(corpo.nome).trim().slice(0, 120), descricao: String(corpo.descricao || '').slice(0, 500), grupos: arr(corpo.grupos).filter(g => p.objeto('grupo', g)), ...(dados ? { sha256: createHash('sha256').update(dados).digest('hex'), tamanho: dados.length, ...a } : { sha256: antes.sha256, tamanho: antes.tamanho, usa: antes.usa, sem: antes.sem, cabecalho: antes.cabecalho }) };
+    await p.mudarMeta(async t => { await gravarModelo(p, t, m, dados); await auditar(p, t, u, 'gravar modelo', m.nome, m.sha256); }); return m;
+  },
+  'DELETE admin/modelos/:id': async ({ p, u, partes }) => { pagina(u, 'modelos'); const m = p.objeto('modelo', partes[2]); if (!m || !p.pode(u, m.app, 'R')) throw new Erro('Modelo não encontrado', 404); await p.mudarMeta(async t => { await p.apagarObjeto(t, 'modelo', m.id); await varrerModelos(t); await auditar(p, t, u, 'excluir modelo', m.nome); }); return { ok: true }; },
+  'GET admin/modelos/:id/arquivo': async ({ p, u, partes }) => { pagina(u, 'modelos'); const m = p.objeto('modelo', partes[2]); if (!m || !p.pode(u, m.app, 'R')) throw new Erro('Modelo não encontrado', 404); return { arquivo: await arquivoDe(p.banco, m), nome: `${limpo(m.nome)}.docx`, tipo: TIPO_DOCX }; },
+  'GET admin/modelos/:app/exemplo': async ({ p, u, partes }) => { pagina(u, 'modelos'); const app = p.app(partes[2]); p.exigir(u, app.id, 'R'); return { arquivo: exemplo(p, u, app), nome: `modelo-${app.id}.docx`, tipo: TIPO_DOCX }; },
   /* Alteração em massa: cada registro em sua transação, com as mesmas regras da tela. */
   'POST lote': async ({ p, u, corpo }) => {
     const ids = [...new Set(arr(corpo.ids))].slice(0, MAX_LOTE + 1); if (!ids.length || ids.length > MAX_LOTE) throw new Erro(`Escolha de 1 a ${MAX_LOTE} registros`);
@@ -129,7 +161,7 @@ export const ROTAS = {
   'POST avisos': async ({ p, u, corpo }) => { await (corpo.id ? p.banco.q('UPDATE avisos SET lido=true WHERE id=$1 AND usuario=$2', [corpo.id, u.id]) : p.banco.q('UPDATE avisos SET lido=true WHERE usuario=$1 AND NOT lido', [u.id])); return { naoLidos: await naoLidos(p, u) }; },
 
   'PUT relatorios': async ({ p, u, corpo }) => {
-    const d = so(corpo, ['id', 'app', 'nome', 'descricao', 'colunas', 'filtros', 'logica', 'ordem', 'agrupar', 'estatistica', 'exibicao', 'unidade', 'cor', 'dataEm', 'texto', 'escopo', 'grupos']);
+    const d = so(corpo, ['id', 'app', 'nome', 'descricao', 'colunas', 'filtros', 'logica', 'ordem', 'agrupar', 'estatistica', 'exibicao', 'unidade', 'cor', 'dataEm', 'base', 'pontos', 'texto', 'escopo', 'grupos']);
     if (!d.nome?.trim()) throw new Erro('Dê um nome ao relatório'); if (!['pessoal', 'compartilhado', 'global'].includes(d.escopo)) d.escopo = 'pessoal';
     const antes = d.id && p.objeto('relatorio', d.id), gere = u.admin || u.paginas.has('relatorios');
     if (antes && antes.dono !== u.id && !gere) throw new Erro('Só o dono altera este relatório', 403); if (d.escopo === 'global' && !gere) throw new Erro('Seu papel não permite relatório global', 403);
@@ -228,12 +260,13 @@ export const ROTAS = {
   'GET admin/saude': async ({ p, u }) => { soAdmin(u); const [f, m, t, n] = await Promise.all([p.banco.q('SELECT tipo,estado,count(*) total,min(criada) desde FROM fila GROUP BY 1,2 ORDER BY 2,3 DESC'), p.banco.q("SELECT id,tipo,erro,tentativas,criada FROM fila WHERE estado='morta' ORDER BY id DESC LIMIT 50"), p.banco.q('SELECT app,count(*) total FROM registros GROUP BY app ORDER BY 2 DESC'), p.banco.um('SELECT pg_database_size(current_database()) banco,(SELECT count(*) FROM sessoes WHERE vista>now()-interval \'30 minutes\') sessoes')]); return { fila: f, mortas: m, registros: t.map(x => ({ nome: p.apps.get(x.app)?.nome || x.app, total: x.total })), ...n }; },
   'POST admin/saude': async ({ p, u, corpo }) => { soAdmin(u); await p.banco.q(corpo.descartar ? "DELETE FROM fila WHERE id=$1 AND estado='morta'" : "UPDATE fila SET estado='pendente',tentativas=0,rodar_em=now() WHERE id=$1 AND estado='morta'", [Number(corpo.id) || 0]); await p.trabalhar(u, w => w.auditar(corpo.descartar ? 'descartar tarefa' : 'repetir tarefa', corpo.id)); return { ok: true }; },
   'GET admin/auditoria': async ({ p, u, url }) => { pagina(u, 'auditoria'); const ate = Number(url.searchParams.get('ate')) || 9e15, ls = await p.banco.q('SELECT id,quando,usuario,acao,alvo,detalhe FROM auditoria WHERE id<$1 ORDER BY id DESC LIMIT 200', [ate]); return { ...(url.searchParams.has('conferir') ? { conferencia: await conferirAuditoria(p.banco) } : {}), linhas: ls.map(l => ({ ...l, usuario: l.usuario ? p.pessoa(`u:${l.usuario}`) : '' })) }; },
-  'GET admin/pacote': async ({ p, u }) => { soAdmin(u); await p.trabalhar(u, w => w.auditar('exportar pacote')); return { formato: 'panthera-secops', versao: 1, apps: [...p.apps.values()].map(a => Plataforma.limpo(a)), ...Object.fromEntries(['relatorio', 'painel', 'espaco', 'feed'].map(t => [t, p.listar(t).filter(o => !o.dono).map(({ token, cabecalhos, segredo, ...o }) => o)])) }; },
+  'GET admin/pacote': async ({ p, u }) => { soAdmin(u); await p.trabalhar(u, w => w.auditar('exportar pacote')); const mods = []; for (const m of p.listar('modelo')) mods.push({ ...m, arquivo: (await arquivoDe(p.banco, m)).toString('base64') }); return { formato: 'panthera-secops', versao: 1, modelo: mods, apps: [...p.apps.values()].map(a => Plataforma.limpo(a)), ...Object.fromEntries(['relatorio', 'painel', 'espaco', 'feed'].map(t => [t, p.listar(t).filter(o => !o.dono).map(({ token, cabecalhos, segredo, ...o }) => o)])) }; },
   'POST admin/pacote': async ({ p, u, corpo }) => {
     soAdmin(u); if (corpo.formato !== 'panthera-secops' || !Array.isArray(corpo.apps)) throw new Erro('Este arquivo não é um pacote do Panthera SecOps');
     const juntas = new Map([...p.apps, ...corpo.apps.map(a => [a.id, a])]), erros = corpo.apps.flatMap(a => p.validarApp(a, juntas).map(e => `${a.nome}: ${e}`)), ord = o => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
-    const plano = corpo.apps.map(a => { const x = p.apps.get(a.id); return { nome: a.nome, situacao: !x ? 'nova' : ord(Plataforma.limpo(x)) === ord(a) ? 'igual' : 'muda' }; }); if (corpo.simular || erros.length) return { erros, plano };
-    await p.mudarMeta(async t => { for (const a of corpo.apps) if (!p.apps.has(a.id)) await t.q('INSERT INTO apps(id,meta) VALUES($1,$2)', [a.id, a]); await p.mudou(t); for (const a of corpo.apps) if (plano.find(x => x.nome === a.nome).situacao !== 'igual') await p.gravarApp(t, a); for (const k of ['relatorio', 'painel', 'espaco', 'feed']) for (const o of arr(corpo[k])) { const v = p.objeto(k, o.id); await p.gravarObjeto(t, k, { ...o, dono: null, ...(k === 'feed' ? { token: v?.token, cabecalhos: v?.cabecalhos, segredo: v?.tipo === o.tipo && mesmoDestino(v.conexao, o.conexao) ? v.segredo : undefined } : {}) }); } await auditar(p, t, u, 'instalar pacote', `${corpo.apps.length} aplicações`); });
+    const plano = corpo.apps.map(a => { const x = p.apps.get(a.id); return { nome: a.nome, situacao: !x ? 'nova' : ord(Plataforma.limpo(x)) === ord(a) ? 'igual' : 'muda' }; }); const mods = arr(corpo.modelo).map(({ arquivo, dono, ...m }) => { const dados = Buffer.from(String(arquivo || ''), 'base64'); try { if (!/^[\w-]{1,60}$/.test(m.id || '') || !m.nome || !juntas.has(m.app)) throw new Erro('dados incompletos'); abrirModelo(dados); } catch (e) { if (!e.codigo) throw e; erros.push(`Modelo ${m.nome}: ${e.message}`); } return { dados, m: { ...m, sha256: createHash('sha256').update(dados).digest('hex'), tamanho: dados.length } }; });
+    if (corpo.simular || erros.length) return { erros, plano };
+    await p.mudarMeta(async t => { for (const a of corpo.apps) if (!p.apps.has(a.id)) await t.q('INSERT INTO apps(id,meta) VALUES($1,$2)', [a.id, a]); await p.mudou(t); for (const a of corpo.apps) if (plano.find(x => x.nome === a.nome).situacao !== 'igual') await p.gravarApp(t, a); for (const k of ['relatorio', 'painel', 'espaco', 'feed']) for (const o of arr(corpo[k])) { const v = p.objeto(k, o.id); await p.gravarObjeto(t, k, { ...o, dono: null, ...(k === 'feed' ? { token: v?.token, cabecalhos: v?.cabecalhos, segredo: v?.tipo === o.tipo && mesmoDestino(v.conexao, o.conexao) ? v.segredo : undefined } : {}) }); } for (const x of mods) await gravarModelo(p, t, x.m, x.dados); await auditar(p, t, u, 'instalar pacote', `${corpo.apps.length} aplicações`); });
     return { erros, plano, instalado: true };
   },
 };

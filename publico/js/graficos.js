@@ -1,11 +1,9 @@
 /* Gráficos em SVG e HTML, com dica ao passar o mouse e clique que abre a busca filtrada. */
 import { h, num, quando, s, selo } from './base.js';
+import { passa } from './dica.js';
+import { mapaDeAreas } from './mapa.js';
 const SERIES = ['#e0489f', '#3987e5', '#c98500', '#199e70', '#9085e9', '#d95926'], ESTADO = { ruim: '#e5534b', serio: '#e8833a', atencao: '#e3b22f', info: '#4c93d6', bom: '#36a873', neutro: '#75757f' }, OUTRAS = '#5c5c66';
 export const corDe = (x, i, todos) => (todos.some(k => k.cor) ? ESTADO[x.cor] || OUTRAS : x.id === '' && todos.length > 1 ? OUTRAS : SERIES[i] || OUTRAS);
-const dica = document.getElementById('dica');
-const mostra = (e, t) => { dica.textContent = t; dica.hidden = false; const x = Math.min(Math.max(e.clientX, 120), innerWidth - 120); dica.style.left = `${x}px`; dica.style.top = `${Math.max(e.clientY, 60)}px`; }, some = () => { dica.hidden = true; };
-const passa = t => ({ onmousemove: e => mostra(e, t), onmouseleave: some });
-addEventListener('hashchange', some);
 const rotuloEixo = (n, parte) => (/^\d{4}-\d\d-\d\d$/.test(n) ? n.slice(8) + '/' + n.slice(5, 7) : /^\d{4}-\d\d$/.test(n) ? `${n.slice(5)}/${n.slice(0, 4)}` : n);
 const nomeLongo = (k, parte) => (/^\d{4}-\d\d-\d\d$/.test(k.nome) ? `${parte === 'semana' ? 'Semana de ' : ''}${k.nome.split('-').reverse().join('/')}` : k.nome);
 const legenda = (xs, cor) => h('div.legenda', xs.map((x, i) => h('span', h('i', { estilo: { background: cor(x, i) } }), x.nome)));
@@ -49,8 +47,8 @@ export function calendario(r, campo) {
   const ch = d => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; for (const l of r.linhas) { const v = l.celulas[i]?.v; if (v) { const k = ch(new Date(v)); (dias.get(k) || dias.set(k, []).get(k)).push(l); } }
   const el = h('div'); const pinta = () => { const n = new Date(mes.getFullYear(), mes.getMonth() + 1, 0).getDate(), hoje = ch(new Date()); el.replaceChildren(h('div.cabecalho', h('h3', mes.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })), h('div.acoes', [-1, 1].map(d => h('button.botao.mini', { type: 'button', 'aria-label': d < 0 ? 'Mês anterior' : 'Próximo mês', onclick: () => { mes = new Date(mes.getFullYear(), mes.getMonth() + d, 1); pinta(); } }, d < 0 ? '‹' : '›')))), h('div.calendario', ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map(x => h('b', x)), Array.from({ length: mes.getDay() }, () => h('span')), Array.from({ length: n }, (_, k) => { const d = new Date(mes.getFullYear(), mes.getMonth(), k + 1), ls = dias.get(ch(d)) || []; return h('div', { classe: ch(d) === hoje ? 'hoje' : '' }, k + 1, ls.slice(0, 3).map(l => h('a', { href: `#/registro/${l.id}`, title: l.celulas[0].t }, l.celulas[0].t || l.codigo)), ls.length > 3 && h('span.fraco', `+${ls.length - 3}`)); }))); }; pinta(); return el;
 }
-export const EXIBICOES = { tabela: 'Tabela', numero: 'Número', colunas: 'Colunas', empilhadas: 'Colunas empilhadas', barras: 'Barras', barrasEmpilhadas: 'Barras empilhadas', linhas: 'Linhas', rosca: 'Rosca', calor: 'Mapa de calor', calendario: 'Calendário' };
+export const EXIBICOES = { tabela: 'Tabela', numero: 'Número', colunas: 'Colunas', empilhadas: 'Colunas empilhadas', barras: 'Barras', barrasEmpilhadas: 'Barras empilhadas', linhas: 'Linhas', rosca: 'Rosca', calor: 'Mapa de calor', calendario: 'Calendário', mapa: 'Mapa' };
 export function grafico(r, o) {
   if (!r.categorias.length) return h('p.vazio', 'Nenhum registro neste recorte');
-  switch (o.exibicao) { case 'barras': case 'barrasEmpilhadas': return horizontal(r, o); case 'linhas': return vertical(r, o, true); case 'rosca': return r.categorias.length > 6 && !r.categorias.some(k => k.cor) ? horizontal(r, o) : rosca(r, o); case 'calor': return calor(r); case 'tabela': return tabelaDe(r, o); default: return vertical(r, o, false); }
+  switch (o.exibicao) { case 'barras': case 'barrasEmpilhadas': return horizontal(r, o); case 'linhas': return vertical(r, o, true); case 'rosca': return r.categorias.length > 6 && !r.categorias.some(k => k.cor) ? horizontal(r, o) : rosca(r, o); case 'calor': return calor(r); case 'mapa': return mapaDeAreas(r, o); case 'tabela': return tabelaDe(r, o); default: return vertical(r, o, false); }
 }

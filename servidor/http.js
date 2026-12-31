@@ -78,8 +78,8 @@ export function criarServidor({ p, feeds, acesso, trabalhador, https = false, ho
         if (partes[0] === 'anexos' && req.method === 'POST') return envia(200, await anexar(p, u, partes[1], partes[2], url.searchParams.get('nome'), await ler(req, 25e6)));
         if (partes[0] === 'anexos' && req.method === 'GET') { const a = await baixar(p, u, partes[1]), img = a.tipo.startsWith('image/') && url.searchParams.has('ver'); return envia(200, a.conteudo, { 'Content-Type': a.tipo, 'Content-Disposition': `${img ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.nome)}` }); }
         const f = achar(req.method, r); if (!f) throw new Erro('Recurso não encontrado', 404);
-        const o = await f.f({ p, feeds, acesso, u, quem: q, partes, url, corpo: ['POST', 'PUT'].includes(req.method) ? await json(req) : {} });
-        return o?.arquivo ? envia(200, o.arquivo, { 'Content-Type': o.tipo, 'Content-Disposition': `attachment; filename="${o.nome}"`, ...(o.cortado ? { 'X-Cortado': '1' } : {}) }) : envia(200, o ?? null);
+        const o = await f.f({ p, feeds, acesso, u, quem: q, partes, url, corpo: ['POST', 'PUT'].includes(req.method) ? await json(req, r === 'admin/pacote' && u.admin ? 60e6 : undefined) : {} });
+        return Buffer.isBuffer(o?.arquivo) ? envia(200, o.arquivo, { 'Content-Type': o.tipo, 'Content-Disposition': `attachment; filename="${o.nome}"`, ...(o.cortado ? { 'X-Cortado': '1' } : {}) }) : envia(200, o ?? null);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new Erro('Método não permitido', 405);
       const comum = rota.startsWith('motor/comum/'), base = path.join(RAIZ, comum ? 'motor/comum' : 'publico'), arq = path.join(base, comum ? rota.slice(12) : rota || 'index.html');

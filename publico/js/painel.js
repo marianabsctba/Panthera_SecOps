@@ -15,7 +15,7 @@ export async function paginaPainel(raiz, id, renovar) {
     if (w.tipo === 'links') { el.append(h('header', h('h2', w.nome || 'Links')), h('div.botoes-rapidos', (w.itens || []).map(i => h('a.botao', { href: i.para, ...(/^http/.test(i.para) ? { target: '_blank', rel: 'noopener noreferrer' } : {}) }, i.nome)))); return; }
     const r = E.relatorios.find(k => k.id === w.relatorio); if (!r) { el.append(h('p.fraco', 'Relatório indisponível para o seu papel')); return; }
     el.append(h('header', h('h2', elo(r.nome, `#/relatorio/${r.id}`)))); const c = h('div', h('p.fraco', 'Carregando…')); el.append(c); if (r.exibicao === 'numero' && r.descricao) el.append(h('p.fraco', r.descricao));
-    try { c.replaceChildren(resultado(r, await api('POST', 'consulta', { id: r.id, tamanho: r.exibicao === 'calendario' ? 200 : 6 }), { max: 7, ordem: [], ...(r.exibicao === 'tabela' ? { pagina: () => { location.hash = `#/relatorio/${r.id}`; } } : {}) })); } catch (e) { c.replaceChildren(h('p.erro', e.message)); }
+    try { c.replaceChildren(resultado(r, await api('POST', 'consulta', { id: r.id, tamanho: r.agrupar?.length ? 6 : { calendario: 200, mapa: 1000 }[r.exibicao] || 6 }), { max: 7, ordem: [], ...(r.exibicao === 'tabela' ? { pagina: () => { location.hash = `#/relatorio/${r.id}`; } } : {}) })); } catch (e) { c.replaceChildren(h('p.erro', e.message)); }
   }));
 }
 async function criar(renovar) { const f = await pedir('Novo painel', [{ id: 'nome', nome: 'Nome' }], 'Criar'); if (!f) return; const p = await api('PUT', 'paineis', { nome: f.nome, widgets: [] }); await renovar(); location.hash = `#/painel/${p.id}`; }

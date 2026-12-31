@@ -119,6 +119,36 @@ Aqui a coluna de controle é `alterado_em`. Prefira `>=`: com `>`, uma linha gra
 
 A cada envio, o GitHub Actions lê de um OpenSSH, um vsftpd, um Dovecot, um PostgreSQL, um MySQL, um SQL Server e um Oracle. Ainda não foram testados: Microsoft 365, Gmail, MariaDB, Oracle com TLS e servidores FTP do Windows.
 
+## Mapas
+
+Em **Filtros e gráficos**, escolha **Mostrar como: Mapa**.
+
+- **Por área:** agrupe por um campo com o nome ou a sigla do país ou do estado. Vale também campo de registro ligado, como Instalação: UF. O que não for reconhecido aparece embaixo do mapa, em "Fora do mapa".
+- **Por ponto:** sem agrupar, escolha os campos de latitude e longitude, em graus decimais. Mostra até 1.000 registros por vez.
+
+Quem já tinha o sistema instalado cria os campos Latitude e Longitude no construtor e monta os relatórios por esta tela. Instalação nova já vem com três mapas.
+
+Países: Natural Earth, domínio público, com as fronteiras no ponto de vista do Brasil. Estados: malha territorial do IBGE. Para refazer os desenhos, veja `implantacao/gerar-mapas.mjs`.
+
+## Mala direta em Word
+
+1. Em **Administração > Modelos do Word**, baixe o exemplo pronto da aplicação.
+2. Mude no Word como quiser e envie o arquivo DOCX.
+3. O botão **Word** aparece no registro, na busca e nos registros marcados.
+
+| Escreva no modelo | O que sai |
+| --- | --- |
+| `[Prioridade]` | O valor do campo |
+| `[Instalação: Cidade]` | O campo do registro ligado |
+| `[Tarefas de resposta: Nome]` em uma linha de tabela | Uma linha para cada registro ligado |
+| `[Hoje]` e `[Gerado por]` | A data e a pessoa que gerou |
+
+Nome que não existe na aplicação fica como está no documento, e a tela de modelos avisa quais são. Vários registros saem em um arquivo só ou em ZIP, até 300 por vez. Se o cabeçalho ou o rodapé tem campo do registro, use ZIP.
+
+Para outra pessoa cuidar dos modelos sem ser administradora, marque **Modelos do Word** no papel dela.
+
+O resultado foi conferido no LibreOffice. No Microsoft Word, ainda não.
+
 ## Backup
 
 Está tudo no banco, inclusive os anexos.

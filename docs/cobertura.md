@@ -36,8 +36,9 @@ Comparação com o que a documentação pública do Archer descreve para respost
 | Permissão por aplicação, registro e campo | Sim | |
 | Busca avançada, estatística e gráficos | Sim | |
 | Relatórios pessoais e globais, painéis e espaços de trabalho | Sim | |
-| Mapas | Não | Há contagem por país e por instalação |
-| Exportação | Parte | CSV e XLSX. Impressão pelo navegador. Sem mala direta em Word |
+| Mapas | Sim | Mundo por país, Brasil por estado e pontos por latitude e longitude. Desenhados aqui, sem serviço de fora. Sem ruas nem busca de endereço |
+| Exportação | Sim | CSV, XLSX e impressão pelo navegador |
+| Mala direta em Word | Sim | Modelo DOCX por aplicação, para um registro, os marcados ou a busca. Sem imagem do registro e sem trecho condicional |
 | Importação e alteração em massa | Sim | |
 | Feeds de dados | Parte | Webhook, HTTP, RSS, arquivo, SFTP, FTPS, FTP, caixa de e-mail (IMAP) e consulta a PostgreSQL, MySQL, SQL Server e Oracle. Sem JavaScript |
 | Pacotes entre ambientes | Sim | Com simulação antes de aplicar |

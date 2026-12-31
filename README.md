@@ -19,6 +19,7 @@ São 39 aplicações prontas. A [matriz de cobertura](docs/cobertura.md) mostra 
 | --- | --- |
 | ![Incidente](docs/imagens/04-incidente.png) | ![Workflow](docs/imagens/05-workflow.png) |
 | ![Violações](docs/imagens/06-violacoes.png) | ![Construtor](docs/imagens/07-construtor.png) |
+| ![Mapas](docs/imagens/10-mapas.png) | ![Modelos do Word](docs/imagens/11-word.png) |
 
 ## Experimentar
 
@@ -62,7 +63,7 @@ Foram 267 pedidos por segundo e nenhum erro. Uma rajada de 6.000 alertas foi ace
 
 ## Desenvolver
 
-`npm run teste` roda 40 testes sobre PostgreSQL real: regras, permissões, acesso, API, dois nós em disputa e queda de conexão.
+`npm run teste` roda os testes sobre PostgreSQL real: regras, permissões, acesso, API, dois nós em disputa e queda de conexão.
 
 ## Licença
 
