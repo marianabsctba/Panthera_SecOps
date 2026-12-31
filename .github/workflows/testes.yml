@@ -1,0 +1,44 @@
+name: Testes
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      banco:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: panthera
+          POSTGRES_PASSWORD: so-para-o-teste
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U panthera" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run teste
+        env:
+          DATABASE_URL_TESTE: postgres://panthera:so-para-o-teste@127.0.0.1:5432/panthera
+  implantacao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Sobe proxy, dois nós e banco
+        run: |
+          s=$(openssl rand -hex 32); cp .env.exemplo .env
+          sed -i "s/^SENHA_BANCO=.*/SENHA_BANCO=$s/; s/^CHAVE_SEGREDOS=.*/CHAVE_SEGREDOS=$s/; s/^SENHA_INICIAL=.*/SENHA_INICIAL=${s:0:24}/" .env
+          docker compose up -d --build --wait --wait-timeout 180
+      - name: Confere login, os dois nós e a queda de um deles
+        run: node implantacao/conferir.js
+      - if: always()
+        run: docker compose logs --tail 60

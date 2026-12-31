@@ -1,0 +1,65 @@
+# Panthera SecOps em vários nós: proxy -> aplicação (NOS cópias) -> PostgreSQL
+name: panthera-secops
+services:
+  banco:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: panthera
+      POSTGRES_DB: panthera
+      POSTGRES_PASSWORD: ${SENHA_BANCO:?preencha no .env}
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=512MB", "-c", "work_mem=16MB", "-c", "random_page_cost=1.1"]
+    shm_size: 256m
+    volumes: ["banco:/var/lib/postgresql"]
+    networks: [interna]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U panthera -d panthera"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    image: panthera-secops
+    restart: unless-stopped
+    depends_on:
+      banco: { condition: service_healthy }
+    deploy:
+      replicas: ${NOS:-2}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    environment:
+      DATABASE_URL: postgres://panthera:${SENHA_BANCO}@banco:5432/panthera
+      CHAVE_SEGREDOS: ${CHAVE_SEGREDOS:?preencha no .env}
+      TOKEN_METRICAS: ${TOKEN_METRICAS:-}
+      SENHA_INICIAL: ${SENHA_INICIAL:?preencha no .env}
+      URL_PUBLICA: ${URL_PUBLICA:-http://localhost:8150}
+      HOSTS: ${HOSTS:-localhost}
+      HTTPS: ${HTTPS:-0}
+      PROXY: "1"
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_DE: ${SMTP_DE:-}
+      OIDC_EMISSOR: ${OIDC_EMISSOR:-}
+      OIDC_CLIENTE: ${OIDC_CLIENTE:-}
+      OIDC_SEGREDO: ${OIDC_SEGREDO:-}
+      OIDC_NOME: ${OIDC_NOME:-}
+      OIDC_CAMPO_GRUPOS: ${OIDC_CAMPO_GRUPOS:-}
+    networks: [interna, saida]
+
+  proxy:
+    image: nginx:1.29-alpine
+    restart: unless-stopped
+    depends_on:
+      app: { condition: service_healthy }
+    # Só nesta máquina. Para abrir na rede, configure o TLS (docs/operacao.md).
+    ports: ["127.0.0.1:8150:8080"]
+    volumes: ["./implantacao/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    networks: [interna, saida]
+
+volumes:
+  banco:
+networks:
+  interna: { internal: true }
+  saida:
