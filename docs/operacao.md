@@ -8,13 +8,13 @@ docker compose up -d --build --wait
 ```
 
 Abra http://localhost:8150 e entre com `admin` e a `SENHA_INICIAL`. A troca de senha é pedida no primeiro acesso.
-Para mudar o número de nós, ajuste `NOS` e rode o comando de novo. `node implantacao/conferir.js` testa o login e a queda de um nó.
+Para mudar o número de nós, ajuste `NOS` (até 10) e rode o comando de novo. Para passar disso, aumente o `server-template` em `implantacao/haproxy.cfg`. `node implantacao/conferir.js` testa o login e a queda de um nó.
 
 ## Abrir na rede
 
 O proxy atende só na própria máquina. Antes de abrir:
 
-1. Ponha o certificado no `implantacao/nginx.conf` (há um comentário no lugar) e publique a porta 443 no `compose.yml`.
+1. No `compose.yml`, monte o certificado com a chave em `/etc/haproxy/certificado.pem` e publique a porta 443 em 8443. No `implantacao/haproxy.cfg`, ative a linha de TLS.
 2. No `.env`: `HTTPS=1`, `URL_PUBLICA=https://seu-endereco` e `HOSTS=seu-endereco`.
 3. Em Administração, Parâmetros, exija o segundo fator.
 
