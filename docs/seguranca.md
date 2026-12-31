@@ -1,0 +1,25 @@
+# Segurança
+
+Achou uma falha? Use **Security, Report a vulnerability** neste repositório. Não abra issue pública.
+
+| Assunto | Como é |
+| --- | --- |
+| Senha | scrypt com sal por pessoa, tamanho mínimo e bloqueio após tentativas erradas. A resposta é a mesma para login inexistente |
+| Segundo fator | TOTP, sem reuso de código, com 8 códigos de recuperação de uso único. A chave fica cifrada no banco |
+| Login único | OpenID Connect com PKCE, `state` e `nonce`. Assinatura, emissor, público e validade conferidos. O grupo de administradores nunca vem de fora |
+| Sessão | Só o resumo do token fica no banco. Cookie `HttpOnly` e `SameSite=Strict`. Vence por inatividade e por tempo máximo |
+| Permissão | Por papel e aplicação, por registro e por campo. Vale na leitura, busca, total, gráfico, exportação, histórico e API |
+| Pedido forjado | Toda escrita exige um cabeçalho próprio, além do `SameSite` |
+| Página | CSP sem `unsafe-inline`, sem recurso de fora e sem `innerHTML` com dado de registro |
+| Banco | Todo valor vai como parâmetro. Nome de campo só entra no SQL se existir no metadado |
+| Fórmula | Interpretador próprio, sem `eval` |
+| Exportação | Texto que começaria uma fórmula no Excel é neutralizado |
+| Anexo | Baixado como arquivo, nunca aberto como página. SHA-256 registrado |
+| Auditoria | Cada linha leva o resumo da anterior e o banco recusa alteração. A conferência acusa adulteração |
+
+## O que isto não resolve
+
+- Quem administra o PostgreSQL pode desligar a proteção da trilha e refazer a cadeia inteira. Envie os logs para outro sistema se isso importa.
+- Os dados não são cifrados pela aplicação, fora as chaves do segundo fator. Cifre o disco e o backup.
+- Não houve auditoria externa nem teste de invasão independente.
+- Não há certificação. O projeto ajuda a organizar o trabalho, mas não garante conformidade com lei ou norma.
