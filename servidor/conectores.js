@@ -1,6 +1,7 @@
 /* Leitura de dados em outros servidores: arquivos (SFTP, FTPS, FTP), caixa de e-mail (IMAP) e bancos (PostgreSQL, MySQL, SQL Server, Oracle).
    Cada leitor entrega lotes. O feed grava o lote e só então chama feito(), que marca o que já foi lido: uma queda repete, mas não perde. */
 import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import { Writable } from 'node:stream';
 import { Erro } from '../motor/base.js';
 import { interpretar } from '../motor/feeds.js';
@@ -25,7 +26,10 @@ export function validar(f) {
     r.remetentes = String(c.remetentes || '').split(/[\s,;]+/).map(x => x.toLowerCase()).filter(Boolean).slice(0, 200);
     r.entrada = um(c.entrada || 'senha', ['senha', 'oauth'], 'a forma de entrar'); if (r.entrada === 'oauth') { r.urlToken = texto(c.urlToken, 'o endereço do token', { max: 1000 }); if (!/^https:\/\//.test(r.urlToken) && !/^http:\/\/127\.0\.0\.1[:/]/.test(r.urlToken)) throw new Erro('O endereço do token precisa ser HTTPS'); r.cliente = texto(c.cliente, 'o identificador do cliente'); r.escopo = texto(c.escopo, '', { vazio: true }); }
   } else {
-    r.motor = um(c.motor, ['postgres', 'mysql', 'sqlserver', 'oracle'], 'o tipo de banco'); r.porta = porta(r.motor); r.banco = texto(c.banco, 'o nome do banco'); r.tls = c.tls !== false; const q = String(c.consulta || '').trim().replace(/;\s*$/, '');
+    r.motor = um(c.motor, ['postgres', 'mysql', 'sqlserver', 'oracle'], 'o tipo de banco'); r.porta = porta(r.motor); r.banco = texto(c.banco, 'o nome do banco'); r.tls = c.tls !== false;
+    /* Com IP, o driver do MySQL confere o certificado contra "localhost", e não contra o servidor. */
+    if (r.motor === 'mysql' && r.tls && isIP(r.servidor)) throw new Erro('No MySQL com TLS, informe o nome do servidor, não o IP: é o nome que confere o certificado');
+    const q = String(c.consulta || '').trim().replace(/;\s*$/, '');
     if (!/^(select|with)\b/i.test(q) || q.length > 20000 || q.includes(';') || q.includes('\0')) throw new Erro('A consulta precisa ser um único SELECT, sem ponto e vírgula no meio'); r.consulta = q;
     r.marca = texto(c.marca, '', { vazio: true }); r.inicio = texto(c.inicio, '', { vazio: true }); if (ULTIMO.test(q) && (!r.marca || !r.inicio)) throw new Erro('Quem usa :ultimo precisa informar a coluna de controle e o valor inicial'); if (r.inicio) lerMarca(r.inicio);
   }

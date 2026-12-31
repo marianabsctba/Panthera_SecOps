@@ -109,7 +109,7 @@ Se sobrar, a leitura continua em seguida. Cada feed roda em um nó por vez.
 - O que falha é tentado de novo nas rodadas seguintes, até 5 vezes. Depois disso o feed segue em frente e o arquivo fica onde está. O motivo aparece em **Últimas execuções**.
 - **SFTP:** na primeira vez, **Testar** mostra a impressão digital do servidor. Confirme com quem cuida dele e cole no feed.
 - **E-mail:** os campos são `id`, `de`, `de_nome`, `para`, `cc`, `assunto`, `data`, `texto`, `anexos` e `autenticacao`. Use `id` como identificador.
-- **Banco:** crie uma conta que só lê. Para trazer só o que mudou:
+- **Banco:** crie uma conta que só lê. No MySQL com TLS, informe o servidor pelo nome, não pelo IP. Para trazer só o que mudou:
 
 ```sql
 SELECT id, titulo, alterado_em FROM chamados WHERE alterado_em >= :ultimo ORDER BY alterado_em
