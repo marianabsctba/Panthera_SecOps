@@ -1,0 +1,24 @@
+{
+  "name": "panthera-secops",
+  "version": "1.0.0",
+  "description": "Plataforma aberta de operações de segurança e GRC: incidentes, violações de dados, workflow, SLA e construtor de aplicações",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "iniciar": "node servidor.js",
+    "demo": "node servidor.js --demo",
+    "carga": "node testes/carga.js",
+    "teste": "node --test --test-timeout=60000 \"testes/*.test.js\""
+  },
+  "dependencies": {
+    "nodemailer": "^11.4.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "18.7.0-beta.19"
+  }
+}
