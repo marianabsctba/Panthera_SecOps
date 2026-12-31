@@ -1,7 +1,9 @@
-/* Entrada: senha com scrypt, segundo fator TOTP, login único OpenID Connect e tokens de API. */
+/* Entrada: senha com scrypt, segundo fator TOTP, login único (OpenID Connect e SAML), diretório LDAP e tokens de API. */
 import { createHash, createHmac, createPublicKey, randomBytes, scrypt, timingSafeEqual, verify, createCipheriv, createDecipheriv } from 'node:crypto';
 import { promisify } from 'node:util';
 import { Erro } from '../motor/base.js';
+import { Saml } from './saml.js';
+import { Diretorio } from './ldap.js';
 
 const derivar = promisify(scrypt), CUSTO = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const resumo = t => createHash('sha256').update(t).digest('hex');
@@ -24,7 +26,7 @@ const abrir = g => { const b = Buffer.from(g, 'base64'), d = createDecipheriv('a
 const passoValido = (seg, cod) => { const agora = Math.floor(Date.now() / 30000); return [agora, agora - 1, agora + 1].find(x => /^\d{6}$/.test(cod) && timingSafeEqual(Buffer.from(codigoTotp(seg, x)), Buffer.from(cod))); };
 
 export class Acesso {
-  constructor(p, env = process.env) { this.p = p; this.b = p.banco; this.env = env; }
+  constructor(p, env = process.env) { this.p = p; this.b = p.banco; this.env = env; this.saml = Saml.configurado(env) ? new Saml(this.b, env) : null; this.ldap = Diretorio.configurado(env) ? new Diretorio(env) : null; }
   aud(id, acao, alvo = '', det = '') { return this.p.trabalhar({ ...this.p.constructor.SISTEMA, id }, w => w.auditar(acao, alvo, det)); }
   async criarUsuario({ login, nome, email, senha, externo = null, grupos = [], trocar = false }, t = this.b) {
     if (!/^[\p{L}\p{N}._@-]{2,80}$/u.test(login || '') || !nome?.trim()) throw new Erro('Informe nome e um login com letras, números, ponto, @, _ ou -');
@@ -35,11 +37,14 @@ export class Acesso {
   }
   async sessao(id, pendente = false) { const token = aleatorio(); await this.b.q('INSERT INTO sessoes(token,usuario,criada,vista,pendente) VALUES($1,$2,now(),now(),$3)', [resumo(token), id, pendente]); return token; }
   async entrar(login, senha) {
-    const u = await this.b.um('SELECT * FROM usuarios WHERE lower(login)=lower($1)', [String(login || '').slice(0, 100)]), par = parametros(this.p);
+    let u = await this.b.um('SELECT * FROM usuarios WHERE lower(login)=lower($1)', [String(login || '').slice(0, 100)]); const par = parametros(this.p);
     if (u?.bloqueado_ate && Date.parse(u.bloqueado_ate) > Date.now()) throw new Erro('Conta bloqueada por excesso de tentativas. Tente mais tarde.', 429);
     /* Faz a mesma conta quando o login não existe, para o tempo de resposta não entregar isso. */
-    const certa = await confere(String(senha || '').slice(0, 200), u?.senha || await FALSA);
-    if (!u?.ativo || !u.senha || !certa) { if (u) await this.errou(u.id, par); await this.aud(u?.id ?? null, 'falha de entrada', String(login).slice(0, 80)); throw new Erro('Login ou senha incorretos', 401); }
+    let certa = await confere(String(senha || '').slice(0, 200), u?.senha || await FALSA);
+    /* Conta com senha local não vai ao diretório: ninguém assume o login dela criando um igual na rede. */
+    let rede = false;
+    if (this.ldap && (!u || u.externo?.startsWith('ldap|'))) { const x = (!u || u.ativo) && await this.ldap.conferir(login, senha); certa = false; if (x) { u = await this.externo(x); rede = certa = true; if (u.bloqueado_ate && Date.parse(u.bloqueado_ate) > Date.now()) throw new Erro('Conta bloqueada por excesso de tentativas. Tente mais tarde.', 429); } }
+    if (!u?.ativo || !(u.senha || rede) || !certa) { if (u) await this.errou(u.id, par); await this.aud(u?.id ?? null, 'falha de entrada', String(login).slice(0, 80)); throw new Erro('Login ou senha incorretos', 401); }
     if (u.totp) return { token: await this.sessao(u.id, true), segundo: true };
     await this.b.q('UPDATE usuarios SET falhas=0, bloqueado_ate=NULL, ultimo=now() WHERE id=$1', [u.id]);
     await this.aud(u.id, 'entrada', u.login);
@@ -63,7 +68,7 @@ export class Acesso {
   }
   async quem(token, tocar = true) {
     if (!token) return null;
-    const par = parametros(this.p), s = await this.b.um(`SELECT s.usuario,u.trocar,(u.totp IS NOT NULL) mfa,(u.senha IS NOT NULL) local, now()-s.vista > interval '30 seconds' velha FROM sessoes s JOIN usuarios u ON u.id=s.usuario WHERE s.token=$1 AND NOT s.pendente AND u.ativo AND s.vista>now()-($2||' minutes')::interval AND s.criada>now()-($3||' hours')::interval`, [resumo(token), String(par.sessaoMin), String(par.sessaoMaxHoras)]);
+    const par = parametros(this.p), s = await this.b.um(`SELECT s.usuario,u.trocar,(u.totp IS NOT NULL) mfa,(u.senha IS NOT NULL OR u.externo LIKE 'ldap|%') local, now()-s.vista > interval '30 seconds' velha FROM sessoes s JOIN usuarios u ON u.id=s.usuario WHERE s.token=$1 AND NOT s.pendente AND u.ativo AND s.vista>now()-($2||' minutes')::interval AND s.criada>now()-($3||' hours')::interval`, [resumo(token), String(par.sessaoMin), String(par.sessaoMaxHoras)]);
     if (s?.velha && tocar) await this.b.q('UPDATE sessoes SET vista=now() WHERE token=$1', [resumo(token)]);
     return s && { id: s.usuario, trocar: s.trocar, mfa: s.mfa, exigeMfa: !!par.exigirMfa && s.local && !s.mfa };
   }
@@ -71,7 +76,8 @@ export class Acesso {
   sair(token) { return this.b.q('DELETE FROM sessoes WHERE token=$1', [resumo(token || '')]); }
   async trocarSenha(id, atual, nova) {
     const u = await this.b.um('SELECT * FROM usuarios WHERE id=$1', [id]);
-    if (!u.senha || !await confere(String(atual || ''), u.senha)) throw new Erro('A senha atual não confere');
+    if (!u.senha) throw new Erro('Sua senha é a da organização. Troque por lá.');
+    if (!await confere(String(atual || ''), u.senha)) throw new Erro('A senha atual não confere');
     exigirSenha(this.p, nova); if (nova === atual) throw new Erro('Escolha uma senha diferente da atual');
     await this.b.q('UPDATE usuarios SET senha=$2, trocar=false WHERE id=$1', [id, await cifrar(nova)]); await this.b.q('DELETE FROM sessoes WHERE usuario=$1', [id]); await this.aud(id, 'troca de senha', u.login);
   }
@@ -82,6 +88,39 @@ export class Acesso {
     const passo = passoValido(d.s, String(cod || '').replace(/\s/g, '')); if (passo === undefined) throw new Erro('Código incorreto. Confira a hora do aparelho.');
     const rec = Array.from({ length: 8 }, () => aleatorio(9));
     await this.b.q('UPDATE usuarios SET totp=$2, totp_passo=$3, recuperacao=$4 WHERE id=$1', [id, guardar(d.s), passo, rec.map(resumo)]); await this.aud(id, 'ativou o segundo fator'); return { recuperacao: rec };
+  }
+
+  /* ---------- pessoa que vem de fora ---------- */
+  /* Acha ou cria a conta. Só valem grupos que existem aqui; o de administradores nunca vem de fora. grupos nulo: o provedor não informou, mantém os atuais. */
+  async externo({ ext, login, nome, email, grupos }) {
+    const vem = new Set((grupos || []).map(x => String(x).trim().toLowerCase())), gs = this.p.listar('grupo').filter(g => g.id !== 'administradores' && [g.id, g.nome, ...(g.diretorio || [])].some(x => vem.has(String(x).toLowerCase()))).map(g => g.id), busca = () => this.b.um('SELECT * FROM usuarios WHERE externo=$1', [ext]);
+    const semGrupo = async () => { await this.aud(null, 'login externo sem grupo', String(login).slice(0, 80)); throw new Erro('Sua conta ainda não tem acesso. Peça à administração um grupo no diretório.', 403); };
+    let u = await busca(); login = String(login);
+    if (!u) {
+      if (!gs.length) await semGrupo();
+      let l = login.replace(/[^\p{L}\p{N}._@-]/gu, '_').slice(0, 70); if (l.length < 2 || await this.b.um('SELECT 1 FROM usuarios WHERE lower(login)=lower($1)', [l])) l = `${l.slice(0, 60)}-${resumo(ext).slice(0, 8)}`;
+      /* Dois primeiros acessos ao mesmo tempo: o segundo usa a conta que o primeiro criou. */
+      try { await this.criarUsuario({ login: l, nome: String(nome).slice(0, 120), email: /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email || '') ? email : null, externo: ext, grupos: gs }); } catch (e) { if (!await busca()) throw e; }
+      u = await busca();
+    } else if (grupos) {
+      const novos = [...gs, ...(u.grupos.includes('administradores') ? ['administradores'] : [])]; if (novos.sort().join() !== [...u.grupos].sort().join()) { await this.b.q('UPDATE usuarios SET grupos=$2 WHERE id=$1', [u.id, novos]); await this.p.mudou(this.b, 'pessoas'); u.grupos = novos; }
+      if (!novos.length) await semGrupo();
+    }
+    if (!u.ativo) throw new Erro('Conta desativada', 403);
+    return u;
+  }
+  async abrirExterno(u) { await this.b.q('UPDATE usuarios SET ultimo=now() WHERE id=$1', [u.id]); await this.aud(u.id, 'entrada por login único', u.login); return this.sessao(u.id); }
+
+  /* ---------- SAML ---------- */
+  exigirSaml() { if (!this.saml) throw new Erro('Login único não configurado', 404); return this.saml; }
+  async irSaml() { const { url, pedido } = await this.exigirSaml().ir(); return { url, cookie: guardar(JSON.stringify({ pedido, ate: Date.now() + 6e5 })) }; }
+  /* A resposta chega por POST de outro site, sem os cookies daqui. Ela vira um bilhete de um minuto e a entrada termina em um GET, que traz o cookie de quem começou. */
+  async voltaSaml(resposta) { const x = await this.exigirSaml().conferir(resposta), b = aleatorio(); await this.b.q("INSERT INTO idas(id,dados,vence) VALUES($1,$2,now()+interval '1 minute')", [`bilhete:${resumo(b)}`, x]); return b; }
+  async fimSaml(bilhete, cookie) {
+    this.exigirSaml(); const x = (await this.b.um('DELETE FROM idas WHERE id=$1 AND vence>now() RETURNING dados', [`bilhete:${resumo(bilhete || '')}`]))?.dados; let st; try { st = JSON.parse(abrir(cookie)); } catch { /* recusado abaixo */ }
+    /* Sem isto, alguém poderia fazer outra pessoa entrar na conta errada. */
+    if (!x || !st || st.ate < Date.now() || st.pedido !== x.pedido) throw new Erro('O login não foi concluído neste navegador. Tente de novo.', 401);
+    return this.abrirExterno(await this.externo(x));
   }
 
   /* ---------- OpenID Connect: código de autorização com PKCE ---------- */
@@ -103,16 +142,8 @@ export class Acesso {
     if (st.ate < Date.now() || !q.get('state') || q.get('state') !== st.estado || !q.get('code')) throw new Erro('O login não foi concluído. Tente de novo.', 401);
     const m = await this.descobrir(), r = await pega(m.token_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: o.volta, client_id: o.cliente, ...(o.segredo ? { client_secret: o.segredo } : {}), code_verifier: st.prova }) });
     const c = this.conferirToken(r.id_token, m, o, st.nonce), ext = `${o.emissor}|${c.sub}`;
-    let u = await this.b.um('SELECT * FROM usuarios WHERE externo=$1', [ext]);
-    /* Só entram grupos que existem aqui; o de administradores nunca vem de fora. */
-    const gs = [].concat(c[o.grupos] || []).map(String), grupos = this.p.listar('grupo').filter(g => g.id !== 'administradores' && (gs.includes(g.id) || gs.includes(g.nome))).map(g => g.id);
-    if (!u) {
-      if (!grupos.length) { await this.aud(null, 'login único sem grupo', String(c.email || c.sub).slice(0, 80)); throw new Erro('Sua conta ainda não tem acesso. Peça à administração um grupo no diretório.', 403); }
-      const id = await this.criarUsuario({ login: (await this.b.um('SELECT 1 FROM usuarios WHERE lower(login)=lower($1)', [c.preferred_username || c.email || c.sub])) ? `${c.sub}`.slice(0, 80) : String(c.preferred_username || c.email || c.sub).slice(0, 80), nome: String(c.name || c.email || c.sub).slice(0, 120), email: c.email_verified === false ? null : c.email, externo: ext, grupos }); u = { id, ativo: true, login: c.email };
-    } else if (c[o.grupos] !== undefined) { const novos = [...grupos, ...(u.grupos.includes('administradores') ? ['administradores'] : [])]; if (novos.sort().join() !== [...u.grupos].sort().join()) { await this.b.q('UPDATE usuarios SET grupos=$2 WHERE id=$1', [u.id, novos]); await this.p.mudou(this.b, 'pessoas'); } }
-    if (!u.ativo) throw new Erro('Conta desativada', 403);
-    await this.b.q('UPDATE usuarios SET ultimo=now() WHERE id=$1', [u.id]); await this.aud(u.id, 'entrada por login único', u.login || '');
-    return this.sessao(u.id);
+    const u = await this.externo({ ext, login: c.preferred_username || c.email || c.sub, nome: c.name || c.email || c.sub, email: c.email_verified === false ? null : c.email, grupos: c[o.grupos] === undefined ? null : [].concat(c[o.grupos]) });
+    return this.abrirExterno(u);
   }
   conferirToken(jwt, m, o, nonce) {
     const nao = x => { throw new Erro(`Login único recusado: ${x}`, 401); }, ps = String(jwt || '').split('.'); if (ps.length !== 3) nao('resposta sem identificação');

@@ -37,6 +37,43 @@ O proxy atende só na própria máquina. Antes de abrir:
 | `SMTP_URL`, `SMTP_DE` | E-mail. Exemplo: `smtps://usuario:senha@servidor:465` | desligado |
 | `OIDC_EMISSOR`, `OIDC_CLIENTE`, `OIDC_SEGREDO`, `OIDC_NOME`, `OIDC_CAMPO_GRUPOS` | Login único. Volta em `URL_PUBLICA/api/oidc/volta` | desligado |
 
+## Login da organização
+
+Os três jeitos podem ficar ligados juntos, e o `admin` local continua entrando mesmo com o provedor fora do ar. A pessoa precisa estar em ao menos um grupo que exista aqui. Em **Usuários e papéis > Grupos > Alterar**, informe como cada grupo se chama no diretório. Entra-se no grupo de administradores só por decisão feita aqui.
+
+### SAML 2.0
+
+| Variável | Para quê |
+| --- | --- |
+| `SAML_METADADOS` | Endereço HTTPS ou arquivo com os metadados do provedor. Relido a cada hora, para acompanhar a troca de certificado |
+| `SAML_NOME` | Nome no botão "Entrar com" |
+| `SAML_CAMPO_GRUPOS` | Atributo com os grupos, se não for um dos usuais (`groups`, `memberOf`, os do AD FS e do Entra ID) |
+| `SAML_CAMPO_ID` | Atributo que identifica a pessoa para sempre. Sem ele, vale o NameID, que não pode ser `transient` |
+
+No provedor, cadastre `URL_PUBLICA/api/saml/metadados` ou, à mão: identificador `URL_PUBLICA/api/saml`, resposta por POST em `URL_PUBLICA/api/saml/volta`, asserção assinada com SHA-256 e sem cifra. O login começa sempre por aqui, nunca pelo portal do provedor. Exige `CHAVE_SEGREDOS`.
+
+O Entra ID manda o código do grupo, não o nome: use esse código no campo do grupo.
+
+### LDAP
+
+| Variável | Para quê |
+| --- | --- |
+| `LDAP_URL` | `ldaps://servidor` ou `ldap://servidor` com `LDAP_STARTTLS=1`. Sem criptografia, só nesta máquina |
+| `LDAP_CA` | Certificado da autoridade interna. No Docker, ponha o arquivo em `certificados/` e use `/app/certificados/arquivo.pem` |
+| `LDAP_BASE` | Onde ficam as pessoas. Exemplo: `ou=pessoas,dc=orgao,dc=gov,dc=br` |
+| `LDAP_USUARIO`, `LDAP_SENHA` | Conta só de leitura que procura a pessoa |
+| `LDAP_FILTRO` | Padrão: `(|(sAMAccountName={login})(userPrincipalName={login})(uid={login}))` |
+| `LDAP_BASE_GRUPOS`, `LDAP_FILTRO_GRUPOS` | Para diretório sem `memberOf`. Filtro padrão: `(|(member={dn})(uniqueMember={dn}))` |
+| `LDAP_NOME` | Como a tela chama essa senha. Padrão: `rede` |
+
+Grupo dentro de grupo não é seguido. No Active Directory, isso se resolve com `LDAP_FILTRO_GRUPOS=(member:1.2.840.113556.1.4.1941:={dn})`.
+
+Quem sai do diretório não entra mais, mas a sessão aberta vale até vencer. Para cortar na hora, desative a pessoa em **Usuários e papéis**.
+
+### O que foi testado
+
+A cada envio, o GitHub Actions entra por SAML e OpenID Connect em um Keycloak e por LDAPS e StartTLS em um OpenLDAP. Active Directory, AD FS, Entra ID e gov.br ainda não foram testados.
+
 ## Backup
 
 Está tudo no banco, inclusive os anexos.

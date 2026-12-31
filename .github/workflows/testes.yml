@@ -28,6 +28,47 @@ jobs:
       - run: npm run teste
         env:
           DATABASE_URL_TESTE: postgres://panthera:so-para-o-teste@127.0.0.1:5432/panthera
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      banco:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: panthera
+          POSTGRES_PASSWORD: so-para-o-teste
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U panthera" --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci && node implantacao/conferir-login.js preparar
+      - name: Sobe o Keycloak
+        run: docker run -d --name keycloak --network host -v /tmp/login/realm.json:/opt/keycloak/data/import/realm.json:ro quay.io/keycloak/keycloak:26.8.4 start-dev --import-realm
+      - name: Sobe o OpenLDAP com TLS
+        run: |
+          cd /tmp/login; senha=$(cat senha-diretorio)
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=CA de teste" -keyout ca.key -out ca.pem 2>/dev/null
+          openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout ldap.key -out ldap.csr 2>/dev/null
+          openssl x509 -req -in ldap.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile <(echo "subjectAltName=DNS:localhost") -out ldap.pem 2>/dev/null
+          printf '%s\n' "slapd slapd/domain string orgao.test" "slapd shared/organization string Orgao" "slapd slapd/password1 password $senha" "slapd slapd/password2 password $senha" | sudo debconf-set-selections
+          sudo apt-get update -qq; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq slapd ldap-utils >/dev/null
+          sudo install -d -o openldap -g openldap -m 700 /etc/ldap/tls; sudo install -o openldap -g openldap -m 600 ca.pem ldap.pem ldap.key /etc/ldap/tls/
+          printf '%s\n' "dn: cn=config" "changetype: modify" "replace: olcTLSCACertificateFile" "olcTLSCACertificateFile: /etc/ldap/tls/ca.pem" "-" "replace: olcTLSCertificateFile" "olcTLSCertificateFile: /etc/ldap/tls/ldap.pem" "-" "replace: olcTLSCertificateKeyFile" "olcTLSCertificateKeyFile: /etc/ldap/tls/ldap.key" | sudo ldapmodify -Q -Y EXTERNAL -H ldapi:///
+          sudo sed -i 's|^SLAPD_SERVICES=.*|SLAPD_SERVICES="ldap:/// ldapi:/// ldaps:///"|' /etc/default/slapd; sudo systemctl restart slapd
+          ldapadd -x -H ldap://127.0.0.1 -D cn=admin,dc=orgao,dc=test -y senha-diretorio -f pessoas.ldif >/dev/null
+      - name: Confere SAML, OpenID Connect e LDAP
+        run: |
+          set -a; . /tmp/login/ambiente; set +a
+          node servidor.js > /tmp/login/panthera.log 2>&1 &
+          node implantacao/conferir-login.js conferir
+        env:
+          DATABASE_URL: postgres://panthera:so-para-o-teste@127.0.0.1:5432/panthera
+      - if: failure()
+        run: tail -n 40 /tmp/login/panthera.log; docker logs --tail 40 keycloak
   implantacao:
     runs-on: ubuntu-latest
     timeout-minutes: 10

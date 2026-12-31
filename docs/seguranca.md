@@ -7,6 +7,8 @@ Achou uma falha? Use **Security, Report a vulnerability** neste repositório. N�
 | Senha | scrypt com sal por pessoa, tamanho mínimo e bloqueio após tentativas erradas. A resposta é a mesma para login inexistente |
 | Segundo fator | TOTP, sem reuso de código, com 8 códigos de recuperação de uso único. A chave fica cifrada no banco |
 | Login único | OpenID Connect com PKCE, `state` e `nonce`. Assinatura, emissor, público e validade conferidos. O grupo de administradores nunca vem de fora |
+| SAML 2.0 | Só aceita resposta a um pedido feito aqui, uma vez, no navegador que começou. A asserção precisa vir assinada com SHA-256 ou maior. Recusa asserção extra, assinatura fora do lugar, comentário, DOCTYPE e asserção cifrada |
+| LDAP | LDAPS ou StartTLS com certificado conferido. A senha é conferida no diretório e não é guardada. Senha vazia não chega ao diretório e o login digitado não altera o filtro. Conta com senha local nunca é assumida por um login igual na rede |
 | Sessão | Só o resumo do token fica no banco. Cookie `HttpOnly` e `SameSite=Strict`. Vence por inatividade e por tempo máximo |
 | Permissão | Por papel e aplicação, por registro e por campo. Vale na leitura, busca, total, gráfico, exportação, histórico e API |
 | Pedido forjado | Toda escrita exige um cabeçalho próprio, além do `SameSite` |

@@ -39,7 +39,7 @@ export const ROTAS = {
       eu: { id: u.id, nome: u.nome, login: u.login, admin: u.admin, grupos: [...u.grupos], paginas: [...u.paginas], trocar: quem.trocar, mfa: quem.mfa, exigeMfa: quem.exigeMfa, papeis: u.papeis.map(x => p.objeto('papel', x).nome) }, direitos: u.admin ? null : u.direitos,
       apps: [...p.apps.values()].filter(a => a.tipo === 'subformulario' || p.pode(u, a.id, 'R') || p.pode(u, a.id, 'C')).map(a => metaPara(p, u, a)),
       espacos, paineis, relatorios: relatorios(p, u), assinaturas: p.listar('assinatura').filter(a => a.dono === u.id), correio: !!p.correio, naoLidos: await naoLidos(p, u),
-      pessoas: [...p.usuarios.values()].filter(x => x.ativo).map(x => ({ id: `u:${x.id}`, nome: x.nome, grupos: x.grupos })), grupos: p.listar('grupo').map(g => ({ id: `g:${g.id}`, nome: g.nome })), oidc: !!acesso.oidc, versaoMeta: p.versoes.meta,
+      pessoas: [...p.usuarios.values()].filter(x => x.ativo).map(x => ({ id: `u:${x.id}`, nome: x.nome, grupos: x.grupos })), grupos: p.listar('grupo').map(g => ({ id: `g:${g.id}`, nome: g.nome })), versaoMeta: p.versoes.meta,
     };
   },
   'POST senha': async ({ acesso, u, corpo }) => { await acesso.trocarSenha(u.id, corpo.atual, corpo.nova); return { ok: true }; },
@@ -170,14 +170,14 @@ export const ROTAS = {
     const senha = !id || corpo.novaSenha ? aleatorio(12) : undefined;
     if (!id) id = await acesso.criarUsuario({ ...so(corpo, ['login', 'nome', 'email']), grupos, senha, trocar: true });
     else {
-      if (!p.usuarios.has(id)) throw new Erro('Usuário não encontrado', 404); if (!corpo.nome?.trim()) throw new Erro('Informe o nome'); if (corpo.email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(corpo.email)) throw new Erro('E-mail inválido');
+      if (!p.usuarios.has(id)) throw new Erro('Usuário não encontrado', 404); if (senha && (await p.banco.um('SELECT externo FROM usuarios WHERE id=$1', [id])).externo) throw new Erro('A senha desta pessoa é a da organização. Troque por lá.'); if (!corpo.nome?.trim()) throw new Erro('Informe o nome'); if (corpo.email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(corpo.email)) throw new Erro('E-mail inválido');
       const h = senha ? await cifrar(senha) : null;
       await p.banco.transacao(async t => { await t.q(`UPDATE usuarios SET nome=$2,email=$3,ativo=$4,grupos=$5,bloqueado_ate=NULL,falhas=0,senha=coalesce($6,senha),trocar=trocar OR $6 IS NOT NULL${corpo.tirarMfa ? ',totp=NULL,recuperacao=NULL' : ''} WHERE id=$1`, [id, corpo.nome.trim(), corpo.email || null, corpo.ativo !== false, grupos, h]); if (senha || corpo.ativo === false || corpo.tirarMfa) await t.q('DELETE FROM sessoes WHERE usuario=$1', [id]); if (corpo.ativo === false) await t.q('DELETE FROM tokens WHERE usuario=$1', [id]); });
       await p.mudou(p.banco, 'pessoas');
     }
     await p.trabalhar(u, w => w.auditar(corpo.id ? 'alterar usuário' : 'criar usuário', p.usuarios.get(id).login, `grupos: ${grupos.join(', ')}${senha ? '; senha provisória' : ''}${corpo.tirarMfa ? '; removeu o segundo fator' : ''}`)); return { id, senha };
   },
-  'PUT admin/grupos': async ({ p, u, corpo }) => { soAdmin(u); if (!corpo.nome?.trim()) throw new Erro('Dê um nome ao grupo'); await p.mudarMeta(async t => { await p.gravarObjeto(t, 'grupo', { id: corpo.id || novoId(), nome: corpo.nome.trim() }); await auditar(p, t, u, 'gravar grupo', corpo.nome); }); return { ok: true }; },
+  'PUT admin/grupos': async ({ p, u, corpo }) => { soAdmin(u); if (!corpo.nome?.trim()) throw new Erro('Dê um nome ao grupo'); await p.mudarMeta(async t => { await p.gravarObjeto(t, 'grupo', { id: corpo.id || novoId(), nome: corpo.nome.trim(), diretorio: [...new Set((Array.isArray(corpo.diretorio) ? corpo.diretorio : String(corpo.diretorio || '').split(/[\n;]/)).map(x => String(x).trim()).filter(Boolean))].slice(0, 100) }); await auditar(p, t, u, 'gravar grupo', corpo.nome); }); return { ok: true }; },
   'PUT admin/papeis': async ({ p, u, corpo }) => {
     soAdmin(u); if (corpo.id === 'administrador') throw new Erro('O papel de administrador não pode ser alterado'); if (!corpo.nome?.trim()) throw new Erro('Dê um nome ao papel');
     const acessos = Object.fromEntries(Object.entries(corpo.acessos || {}).filter(([k]) => p.apps.has(k)).map(([k, d]) => [k, [...'CRUD'].filter(x => String(d).includes(x)).join('')]).filter(([, d]) => d));

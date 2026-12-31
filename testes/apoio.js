@@ -13,7 +13,7 @@ export async function banco() {
     const nome = `t_${randomBytes(6).toString('hex')}`, c = new pg.Client(process.env.DATABASE_URL_TESTE); await c.connect(); await c.query(`CREATE DATABASE ${nome}`); await c.end();
     const u = new URL(process.env.DATABASE_URL_TESTE); u.pathname = `/${nome}`; return { url: u.href, parar: async () => {} };
   }
-  const { subirPostgres } = await import('../servidor/pg-local.js'), base = fs.mkdtempSync(path.join(os.tmpdir(), 'panthera-')), p = await subirPostgres(path.join(base, 'pg'), { persistente: false, opcoes: ['fsync=off', 'full_page_writes=off', 'synchronous_commit=off'] });
+  const { subirPostgres } = await import('../servidor/pg-local.js'), base = fs.mkdtempSync(path.join(os.tmpdir(), 'panthera-')), p = await subirPostgres(path.join(base, 'pg'), { opcoes: ['fsync=off', 'full_page_writes=off', 'synchronous_commit=off'] });
   return { url: p.url, parar: async () => { await p.parar();
     /* No Windows o PostgreSQL ainda segura arquivos por instantes depois de parar. */
     try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 }); } catch (e) { console.warn(`Pasta temporária não apagada: ${base} (${e.code})`); } } };

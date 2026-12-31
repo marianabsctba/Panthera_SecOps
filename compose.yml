@@ -46,6 +46,21 @@ services:
       OIDC_SEGREDO: ${OIDC_SEGREDO:-}
       OIDC_NOME: ${OIDC_NOME:-}
       OIDC_CAMPO_GRUPOS: ${OIDC_CAMPO_GRUPOS:-}
+      SAML_METADADOS: ${SAML_METADADOS:-}
+      SAML_NOME: ${SAML_NOME:-}
+      SAML_CAMPO_GRUPOS: ${SAML_CAMPO_GRUPOS:-}
+      SAML_CAMPO_ID: ${SAML_CAMPO_ID:-}
+      LDAP_URL: ${LDAP_URL:-}
+      LDAP_STARTTLS: ${LDAP_STARTTLS:-}
+      LDAP_CA: ${LDAP_CA:-}
+      LDAP_BASE: ${LDAP_BASE:-}
+      LDAP_USUARIO: ${LDAP_USUARIO:-}
+      LDAP_SENHA: ${LDAP_SENHA:-}
+      LDAP_FILTRO: ${LDAP_FILTRO:-}
+      LDAP_BASE_GRUPOS: ${LDAP_BASE_GRUPOS:-}
+      LDAP_FILTRO_GRUPOS: ${LDAP_FILTRO_GRUPOS:-}
+      LDAP_NOME: ${LDAP_NOME:-}
+    volumes: ["./certificados:/app/certificados:ro"]
     networks: [interna, saida]
 
   proxy:

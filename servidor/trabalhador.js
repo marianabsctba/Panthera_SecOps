@@ -42,7 +42,7 @@ export class Trabalhador {
       case 'relogio': return this.fatia('relogio', [], d, 'relogio', {}, false);
       case 'email': if (this.correio) await this.correio.enviar(d); return;
       case 'assinatura': return this.assinatura(d.id);
-      case 'faxina': await p.banco.q("DELETE FROM sessoes WHERE vista < now()-interval '3 days'"); await p.banco.q("DELETE FROM execucoes WHERE quando < now()-interval '90 days'"); await p.banco.q("DELETE FROM avisos WHERE lido AND quando < now()-interval '180 days'"); return;
+      case 'faxina': await p.banco.q('DELETE FROM idas WHERE vence < now()'); await p.banco.q("DELETE FROM sessoes WHERE vista < now()-interval '3 days'"); await p.banco.q("DELETE FROM execucoes WHERE quando < now()-interval '90 days'"); await p.banco.q("DELETE FROM avisos WHERE lido AND quando < now()-interval '180 days'"); return;
       default: throw new Error(`Tarefa desconhecida: ${tipo}`);
     }
   }
