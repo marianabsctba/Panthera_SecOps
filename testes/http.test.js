@@ -4,6 +4,10 @@ import http from 'node:http';
 import { generateKeyPairSync, createHash, sign, randomBytes } from 'node:crypto';
 import { alerta, ambiente, cliente, esperar, SENHA } from './apoio.js';
 import { codigoTotp } from '../servidor/acesso.js';
+import jsqr from 'jsqr';
+
+/* Desenha o QR Code em pontos e lê com um leitor independente, como o celular faria. */
+const lerQr = ({ lado, d }) => { const e = 6, L = lado * e, px = new Uint8ClampedArray(L * L * 4).fill(255); for (const [, x, y] of d.matchAll(/M(\d+) (\d+)h1/g)) for (let a = 0; a < e; a++) for (let b = 0; b < e; b++) px.fill(0, ((+y * e + a) * L + +x * e + b) * 4, ((+y * e + a) * L + +x * e + b) * 4 + 3); return (jsqr.default || jsqr)(px, L, L)?.data; };
 
 let A, B, id, idp, chaves, dica = {}; before(async () => {
   chaves = generateKeyPairSync('rsa', { modulusLength: 2048 }); idp = http.createServer((q, r) => { let c = ''; q.on('data', b => { c += b; }).on('end', () => { const base = `http://127.0.0.1:${idp.address().port}`, u = q.url; r.setHeader('content-type', 'application/json'); if (u.includes('openid-configuration')) return r.end(JSON.stringify({ issuer: base, authorization_endpoint: `${base}/ir`, token_endpoint: `${base}/token`, jwks_uri: `${base}/chaves` })); if (u === '/chaves') return r.end(JSON.stringify({ keys: [{ ...chaves.publicKey.export({ format: 'jwk' }), kid: 'k1' }] })); const f = new URLSearchParams(c); if (createHash('sha256').update(f.get('code_verifier')).digest('base64url') !== dica.desafio) { r.statusCode = 400; return r.end('{}'); } r.end(JSON.stringify({ id_token: dica.token(base) })); }); }); await new Promise(r => idp.listen(0, '127.0.0.1', r));
@@ -51,7 +55,7 @@ test('construtor: cria aplicação, usa e protege os dados', async () => {
   const pac = (await c('GET', 'admin/pacote')).j; assert.ok(pac.apps.length >= 39); const s = await c('POST', 'admin/pacote', { ...pac, simular: true }); assert.deepEqual([s.j.erros, s.j.plano.every(x => x.situacao === 'igual')], [[], true], JSON.stringify(s.j.plano.filter(x => x.situacao !== 'igual')));
 });
 test('segundo fator: ativa, exige, não repete código e aceita recuperação', async () => {
-  const c = await cliente(B, 'bia'), m = (await c('POST', 'mfa', {})).j, cod = d => codigoTotp(m.segredo, Math.floor(Date.now() / 30000) + d), r = await c('POST', 'mfa', { pacote: m.pacote, codigo: cod(0) }); assert.equal(r.j.recuperacao.length, 8); const n = await cliente(B), e = await n('POST', 'entrar', { login: 'bia', senha: SENHA }); assert.equal(e.j.segundo, true); assert.equal((await n('GET', 'inicio')).s, 401, 'só a senha não basta'); assert.equal((await n('POST', 'segundo', { codigo: cod(0) })).s, 401, 'código já usado'); assert.equal((await n('POST', 'segundo', { codigo: r.j.recuperacao[0] })).s, 200); assert.equal((await n('GET', 'inicio')).s, 200);
+  const c = await cliente(B, 'bia'), m = (await c('POST', 'mfa', {})).j, lido = lerQr(m.qr), cod = d => codigoTotp(new URL(lido).searchParams.get('secret'), Math.floor(Date.now() / 30000) + d), r = await c('POST', 'mfa', { pacote: m.pacote, codigo: cod(0) }); assert.equal(r.j.recuperacao.length, 8); assert.equal(lido, m.endereco); const n = await cliente(B), e = await n('POST', 'entrar', { login: 'bia', senha: SENHA }); assert.equal(e.j.segundo, true); assert.equal((await n('GET', 'inicio')).s, 401, 'só a senha não basta'); assert.equal((await n('POST', 'segundo', { codigo: cod(0) })).s, 401, 'código já usado'); assert.equal((await n('POST', 'segundo', { codigo: r.j.recuperacao[0] })).s, 200); assert.equal((await n('GET', 'inicio')).s, 200);
   const o = await cliente(B, 'bia'); assert.equal((await o('POST', 'segundo', { codigo: r.j.recuperacao[0] })).s, 401, 'recuperação vale uma vez'); assert.ok(!(await A.banco.um('SELECT totp FROM usuarios WHERE id=$1', [id.bia])).totp.includes(m.segredo));
 });
 test('login único: entra com token válido e recusa token forjado', async () => {

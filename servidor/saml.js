@@ -83,7 +83,7 @@ export class Saml {
       const passageiro = /:transient$/.test(x.nameIDFormat || ''), id = this.campos.id.length ? um('id') : passageiro ? null : x.nameID;
       if (!id) { log('aviso', 'SAML sem identificador fixo', {}); throw new Erro('O provedor não enviou um identificador fixo. Avise a administração.', 403); }
       const g = this.campos.grupos.find(n => Object.hasOwn(at, n)), email = um('email') || (/@/.test(x.nameID || '') ? x.nameID : null);
-      return { pedido, ext: `saml|${m.emissor}|${id}`, login: um('login') || email || id, nome: um('nome') || email || id, email, grupos: g ? [].concat(at[g]).filter(y => typeof y === 'string') : [] };
+      return { pedido, ext: `saml|${m.emissor}|${id}`, origem: `saml|${m.emissor}|`, chaves: [id, um('login')].filter(Boolean), login: um('login') || email || id, nome: um('nome') || email || id, email, grupos: g ? [].concat(at[g]).filter(y => typeof y === 'string') : [] };
     } catch (e) { if (e instanceof Erro) throw e; motivo = e.message; }
     log('aviso', 'resposta SAML recusada', { motivo: String(motivo).slice(0, 200) }); throw new Erro('O login único foi recusado. Tente de novo.', 401);
   }

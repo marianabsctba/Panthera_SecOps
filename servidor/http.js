@@ -9,6 +9,7 @@ import { achar, anexar, baixar } from './rotas.js';
 import { atender, falha } from './compat.js';
 import { resumo } from './acesso.js';
 import { log } from './log.js';
+import { Scim } from './scim.js';
 
 const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2' };
@@ -29,8 +30,8 @@ export function criarServidor({ p, feeds, acesso, trabalhador, https = false, ho
   const srv = http.createServer(async (req, res) => {
     const t0 = performance.now(), pedido = randomUUID();
     const envia = (c, o, h = {}) => { const b = Buffer.isBuffer(o) || typeof o === 'string' ? o : JSON.stringify(o); res.writeHead(c, { ...SEGURANCA, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Pedido': pedido, ...(https ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}), ...(c === 503 || c === 429 ? { 'Retry-After': c === 429 ? '60' : '2' } : {}), ...h }).end(b); };
-    let compat = false, rota = '', quem = null; m.curso++;
-    res.once('close', () => { m.curso--; const s = (performance.now() - t0) / 1000; if (!rota.startsWith('api/')) return; m.n++; m.soma += s; for (const f of m.faixas) if (s <= f[0]) f[1]++; const k = `${req.method}|${res.statusCode}`; m.pedidos.set(k, (m.pedidos.get(k) || 0) + 1); if (s > 2 || res.statusCode >= 500) log('aviso', 'pedido lento ou com erro', { pedido, metodo: req.method, rota: rota.replace(/\d+/g, ':n').slice(0, 80), codigo: res.statusCode, ms: Math.round(s * 1000), usuario: quem }); });
+    let compat = false, scim = false, rota = '', quem = null; m.curso++;
+    res.once('close', () => { m.curso--; const s = (performance.now() - t0) / 1000; if (!/^(api|scim)\//.test(rota)) return; m.n++; m.soma += s; for (const f of m.faixas) if (s <= f[0]) f[1]++; const k = `${req.method}|${res.statusCode}`; m.pedidos.set(k, (m.pedidos.get(k) || 0) + 1); if (s > 2 || res.statusCode >= 500) log('aviso', 'pedido lento ou com erro', { pedido, metodo: req.method, rota: rota.replace(/\d+/g, ':n').slice(0, 80), codigo: res.statusCode, ms: Math.round(s * 1000), usuario: quem }); });
     try {
       const url = new URL(req.url, 'http://x'); rota = decodeURIComponent(url.pathname).replace(/^\/+|\/+$/g, '');
       if (rota === 'saude/vivo') return envia(200, { ok: true });
@@ -38,13 +39,18 @@ export function criarServidor({ p, feeds, acesso, trabalhador, https = false, ho
       if (rota === 'metricas') { if (!process.env.TOKEN_METRICAS || resumo(req.headers.authorization || '') !== resumo(`Bearer ${process.env.TOKEN_METRICAS}`)) throw new Erro('Não encontrado', 404); return envia(200, await metricas(), { 'Content-Type': 'text/plain; version=0.0.4' }); }
       /* Impede que outro site aponte o próprio domínio para este servidor. */
       if (hosts && !hosts.includes((req.headers.host || '').replace(/:\d+$/, '').toLowerCase())) throw new Erro('Endereço não permitido', 421);
-      const dinamica = /^(api|platformapi|contentapi|ingestao)\//.test(rota);
+      const dinamica = /^(api|platformapi|contentapi|ingestao|scim)\//.test(rota);
       /* Acima do limite, recusa rápido em vez de derrubar o banco para todo mundo. */
       if (dinamica && m.curso > maxCurso) { m.recusados++; throw new Erro('Servidor ocupado. Tente de novo em instantes.', 503); }
       const ip = (proxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
       if (dinamica) await p.atualizar();
       const c = /^(?:platformapi|api)\/(core\/.*)$/.exec(rota)?.[1] || (rota.startsWith('contentapi/') ? rota : null);
       if (c) { compat = true; const corpo = ['POST', 'PUT'].includes(req.method) ? await json(req) : {}, vai = () => atender({ p, acesso, metodo: req.method, caminho: c, corpo, cab: req.headers, url }); return envia(200, await (c === 'core/security/login' ? vigiar(ip, vai) : vai())); }
+      if (rota.startsWith('scim/v2/')) {
+        if (!acesso.scim) throw new Erro('Não encontrado', 404); scim = true; await vigiar(ip, async () => acesso.scim.conferir(req.headers.authorization));
+        const x = await acesso.scim.atender(req.method, rota.slice(8).split('/'), ['POST', 'PUT', 'PATCH'].includes(req.method) ? await json(req, 5e6).catch(e => { throw e.codigo === 400 ? Object.assign(e, { scimType: 'invalidSyntax' }) : e; }) : null, url.searchParams, `${https ? 'https' : 'http'}://${req.headers.host}/scim/v2`);
+        return x.codigo === 204 ? envia(204, '') : envia(x.codigo || 200, x.corpo, { 'Content-Type': 'application/scim+json; charset=utf-8', ...(x.local ? { Location: x.local } : {}) });
+      }
       if (rota.startsWith('ingestao/') && req.method === 'POST') {
         const f = p.objeto('feed', rota.slice(9)), t = /^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1]; if (f?.tipo !== 'webhook' || !f.ativo || !f.token || !t || resumo(t) !== f.token) throw new Erro('Token inválido', 401);
         const corpo = (await ler(req, 12e6)).toString('utf8').replaceAll('\0', ''); if (!corpo.trim()) throw new Erro('Pedido vazio');
@@ -86,6 +92,7 @@ export function criarServidor({ p, feeds, acesso, trabalhador, https = false, ho
       const banco = ['ECONNREFUSED', '57P01', '57P03', '53300'].includes(e.code) || /timeout exceeded when trying to connect|Connection terminated/.test(e.message), demorou = e.code === '57014';
       const cod = e instanceof Erro ? e.codigo : e instanceof URIError ? 400 : banco ? 503 : demorou ? 504 : 500, texto = e instanceof Erro ? e.message : banco ? 'Banco de dados indisponível. Tente de novo em instantes.' : demorou ? 'A consulta demorou demais. Use filtros mais específicos.' : `Erro interno. Informe o código ${pedido.slice(0, 8)} ao suporte.`;
       if (cod >= 500) log('erro', 'falha no pedido', { pedido, rota: rota.slice(0, 80), codigo: cod, erro: e.message, pilha: cod === 500 ? e.stack?.split('\n').slice(1, 5).map(x => x.trim()) : undefined });
+      if (!res.headersSent && scim) return void envia(cod, Scim.falha(e, cod, texto), { 'Content-Type': 'application/scim+json; charset=utf-8', ...(cod === 401 ? { 'WWW-Authenticate': 'Bearer' } : {}) });
       if (!res.headersSent) envia(cod, compat ? falha({ message: texto, codigo: cod }) : { erro: texto, campos: e.campos, pedido });
     }
   });

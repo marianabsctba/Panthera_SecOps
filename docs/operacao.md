@@ -36,6 +36,7 @@ O proxy atende só na própria máquina. Antes de abrir:
 | `TOKEN_METRICAS` | Libera `/metricas` com `Authorization: Bearer` | desligado |
 | `SMTP_URL`, `SMTP_DE` | E-mail. Exemplo: `smtps://usuario:senha@servidor:465` | desligado |
 | `OIDC_EMISSOR`, `OIDC_CLIENTE`, `OIDC_SEGREDO`, `OIDC_NOME`, `OIDC_CAMPO_GRUPOS` | Login único. Volta em `URL_PUBLICA/api/oidc/volta` | desligado |
+| `SCIM_TOKEN` | Liga o SCIM em `/scim/v2`. Ver [Contas pelo provedor](#contas-pelo-provedor-scim-20) | desligado |
 
 ## Login da organização
 
@@ -68,11 +69,28 @@ O Entra ID manda o código do grupo, não o nome: use esse código no campo do g
 
 Grupo dentro de grupo não é seguido. No Active Directory, isso se resolve com `LDAP_FILTRO_GRUPOS=(member:1.2.840.113556.1.4.1941:={dn})`.
 
-Quem sai do diretório não entra mais, mas a sessão aberta vale até vencer. Para cortar na hora, desative a pessoa em **Usuários e papéis**.
+Quem sai do diretório não entra mais, mas a sessão aberta vale até vencer. Para cortar na hora, use SCIM ou desative a pessoa em **Usuários e papéis**.
+
+### Contas pelo provedor (SCIM 2.0)
+
+Com SCIM, o provedor cria, altera e desliga as contas e diz quem está em cada grupo. Quem é desligado perde a sessão e os tokens na hora.
+
+1. Gere o token com `openssl rand -hex 32` e ponha em `SCIM_TOKEN`.
+2. No provedor, informe o endereço `URL_PUBLICA/scim/v2` e esse token. Use HTTPS.
+3. Escolha no provedor quais pessoas e grupos enviar. Um grupo com o nome de um daqui, ou com o nome informado em **Grupos > Alterar**, é ligado a ele. Os outros são criados sem nenhuma permissão, até alguém ligar um papel a eles.
+
+O que muda quando o SCIM está ligado:
+
+- Só entra por login externo quem o provedor criou. Contas externas que já existiam continuam valendo, então envie todas na primeira sincronização e desative as que sobrarem.
+- Para quem veio por SCIM, valem os grupos do SCIM, não os do login.
+- No primeiro login, a pessoa é reconhecida quando o identificador do login é igual ao `externalId` ou ao `userName` do SCIM. No SAML valem o NameID, ou `SAML_CAMPO_ID`, e o atributo de login. No LDAP valem o login, o `userPrincipalName` e o identificador fixo. No OpenID Connect vale o `sub`, ou o campo de `OIDC_CAMPO_ID`. Use só campo que a própria pessoa não consiga mudar no provedor.
+- Remover no provedor desativa a conta e tira os grupos. Ela não é apagada, para o histórico continuar dizendo quem fez o quê.
+
+Não há operação em lote, ordenação nem grupo dentro de grupo. O filtro aceita `eq`, combinado com `and`. O campo `active` não pode ficar vazio.
 
 ### O que foi testado
 
-A cada envio, o GitHub Actions entra por SAML e OpenID Connect em um Keycloak e por LDAPS e StartTLS em um OpenLDAP. Active Directory, AD FS, Entra ID e gov.br ainda não foram testados.
+A cada envio, o GitHub Actions entra por SAML e OpenID Connect em um Keycloak e por LDAPS e StartTLS em um OpenLDAP. O SCIM passa pelo [scim2-tester](https://github.com/python-scim/scim2-tester) no modo estrito, com uma diferença intencional: `active` vazio é recusado. Active Directory, AD FS, Entra ID, Okta e gov.br ainda não foram testados.
 
 ## Backup
 

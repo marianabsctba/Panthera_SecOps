@@ -67,6 +67,15 @@ jobs:
           node implantacao/conferir-login.js conferir
         env:
           DATABASE_URL: postgres://panthera:so-para-o-teste@127.0.0.1:5432/panthera
+      - name: Confere SCIM com testador independente e com o Keycloak
+        run: |
+          pipx install -q scim2-cli==0.8.0
+          kill $(lsof -ti tcp:8150 -s tcp:listen); docker exec $(docker ps -qf ancestor=postgres:18-alpine) createdb -U panthera scim
+          set -a; . /tmp/login/ambiente; . /tmp/login/scim; set +a
+          node servidor.js > /tmp/login/panthera.log 2>&1 &
+          node implantacao/conferir-login.js scim
+        env:
+          DATABASE_URL: postgres://panthera:so-para-o-teste@127.0.0.1:5432/scim
       - if: failure()
         run: tail -n 40 /tmp/login/panthera.log; docker logs --tail 40 keycloak
   implantacao:

@@ -31,13 +31,13 @@ export class Diretorio {
     let c, achados;
     try {
       c = await this.ligar(); if (this.conta) await c.bind(this.conta, this.senha);
-      achados = (await c.search(this.base, { scope: 'sub', filter: this.filtro.replaceAll('{login}', () => escapar(login)), sizeLimit: 2, attributes: ['objectGUID', 'entryUUID', 'ipaUniqueID', 'sAMAccountName', 'uid', 'displayName', 'cn', 'mail', 'memberOf'], explicitBufferAttributes: ['objectGUID'] })).searchEntries;
+      achados = (await c.search(this.base, { scope: 'sub', filter: this.filtro.replaceAll('{login}', () => escapar(login)), sizeLimit: 2, attributes: ['objectGUID', 'entryUUID', 'ipaUniqueID', 'sAMAccountName', 'userPrincipalName', 'uid', 'displayName', 'cn', 'mail', 'memberOf'], explicitBufferAttributes: ['objectGUID'] })).searchEntries;
       if (achados.length !== 1) { if (achados.length) log('aviso', 'mais de uma pessoa no diretório para o mesmo login', {}); return null; }
       const [e] = achados; if (!e.dn) return null;
       const grupos = lista(e.memberOf).map(String); if (this.baseGrupos) for (const g of (await c.search(this.baseGrupos, { scope: 'sub', filter: this.filtroGrupos.replaceAll('{dn}', () => escapar(e.dn)), attributes: ['cn'], sizeLimit: 1000 })).searchEntries) grupos.push(g.dn);
       const outro = await this.ligar(); try { await outro.bind(e.dn, senha); } catch (x) { if (typeof x.code === 'number' && x.code > 0 && ![51, 52, 80].includes(x.code)) return null; throw x; } finally { await outro.unbind().catch(() => {}); }
       const guid = lista(e.objectGUID)[0], fixo = guid?.length ? Buffer.from(guid).toString('hex') : texto(e.entryUUID) || texto(e.ipaUniqueID) || e.dn.toLowerCase();
-      return { ext: `ldap|${fixo}`, login: texto(e.sAMAccountName) || texto(e.uid) || login, nome: texto(e.displayName) || texto(e.cn) || login, email: texto(e.mail), grupos: grupos.flatMap(g => [g, cn(g)].filter(Boolean)) };
+      return { ext: `ldap|${fixo}`, origem: 'ldap|', chaves: [fixo, texto(e.userPrincipalName), texto(e.sAMAccountName), texto(e.uid)].filter(Boolean), login: texto(e.sAMAccountName) || texto(e.uid) || login, nome: texto(e.displayName) || texto(e.cn) || login, email: texto(e.mail), grupos: grupos.flatMap(g => [g, cn(g)].filter(Boolean)) };
     } catch (e) {
       if (e.code === 4) return null; /* passou do limite: login ambíguo */
       log('erro', 'diretório LDAP indisponível', { erro: String(e.message).slice(0, 200) }); throw new Erro('O diretório da organização não respondeu. Tente de novo em instantes.', 503);

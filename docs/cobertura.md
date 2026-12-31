@@ -42,8 +42,8 @@ Comparação com o que a documentação pública do Archer descreve para respost
 | Feeds de dados | Parte | Webhook, HTTP, arquivo e RSS. Sem FTP, consulta a outro banco, JavaScript nem caixa de e-mail |
 | Pacotes entre ambientes | Sim | Com simulação antes de aplicar |
 | API REST | Parte | API própria e um conjunto no formato usado por integrações de GRC |
-| Login único | Parte | SAML 2.0, OpenID Connect e LDAP. Sem SCIM |
-| Segundo fator | Parte | TOTP. A chave aparece como texto, sem QR Code |
+| Login único e contas pelo provedor | Sim | SAML 2.0, OpenID Connect, LDAP e SCIM 2.0 |
+| Segundo fator | Sim | TOTP, com QR Code |
 | Histórico e trilha de auditoria | Sim | |
 
 ## Fora do escopo

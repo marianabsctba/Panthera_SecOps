@@ -4,6 +4,8 @@ import { promisify } from 'node:util';
 import { Erro } from '../motor/base.js';
 import { Saml } from './saml.js';
 import { Diretorio } from './ldap.js';
+import { Scim } from './scim.js';
+import { encode } from 'uqr';
 
 const derivar = promisify(scrypt), CUSTO = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const resumo = t => createHash('sha256').update(t).digest('hex');
@@ -25,8 +27,11 @@ const guardar = s => { const iv = randomBytes(12), c = createCipheriv('aes-256-g
 const abrir = g => { const b = Buffer.from(g, 'base64'), d = createDecipheriv('aes-256-gcm', chave(), b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return d.update(b.subarray(28)).toString() + d.final('utf8'); };
 const passoValido = (seg, cod) => { const agora = Math.floor(Date.now() / 30000); return [agora, agora - 1, agora + 1].find(x => /^\d{6}$/.test(cod) && timingSafeEqual(Buffer.from(codigoTotp(seg, x)), Buffer.from(cod))); };
 
+/* O QR Code é desenhado aqui: a chave não passa por nenhum serviço de fora. */
+function qr(texto) { const { size, data } = encode(texto, { ecc: 'M', border: 4 }); return { lado: size, d: data.map((l, y) => l.map((x, i) => (x ? `M${i} ${y}h1v1h-1z` : '')).join('')).join('') }; }
+
 export class Acesso {
-  constructor(p, env = process.env) { this.p = p; this.b = p.banco; this.env = env; this.saml = Saml.configurado(env) ? new Saml(this.b, env) : null; this.ldap = Diretorio.configurado(env) ? new Diretorio(env) : null; }
+  constructor(p, env = process.env) { this.p = p; this.b = p.banco; this.env = env; this.saml = Saml.configurado(env) ? new Saml(this.b, env) : null; this.ldap = Diretorio.configurado(env) ? new Diretorio(env) : null; this.scim = Scim.configurado(env) ? new Scim(p, this, env) : null; }
   aud(id, acao, alvo = '', det = '') { return this.p.trabalhar({ ...this.p.constructor.SISTEMA, id }, w => w.auditar(acao, alvo, det)); }
   async criarUsuario({ login, nome, email, senha, externo = null, grupos = [], trocar = false }, t = this.b) {
     if (!/^[\p{L}\p{N}._@-]{2,80}$/u.test(login || '') || !nome?.trim()) throw new Erro('Informe nome e um login com letras, números, ponto, @, _ ou -');
@@ -43,7 +48,7 @@ export class Acesso {
     let certa = await confere(String(senha || '').slice(0, 200), u?.senha || await FALSA);
     /* Conta com senha local não vai ao diretório: ninguém assume o login dela criando um igual na rede. */
     let rede = false;
-    if (this.ldap && (!u || u.externo?.startsWith('ldap|'))) { const x = (!u || u.ativo) && await this.ldap.conferir(login, senha); certa = false; if (x) { u = await this.externo(x); rede = certa = true; if (u.bloqueado_ate && Date.parse(u.bloqueado_ate) > Date.now()) throw new Erro('Conta bloqueada por excesso de tentativas. Tente mais tarde.', 429); } }
+    if (this.ldap && (!u || u.externo?.startsWith('ldap|') || (u.scim === 'ativo' && !u.senha))) { const x = (!u || u.ativo) && await this.ldap.conferir(login, senha); certa = false; if (x) { u = await this.externo(x); rede = certa = true; if (u.bloqueado_ate && Date.parse(u.bloqueado_ate) > Date.now()) throw new Erro('Conta bloqueada por excesso de tentativas. Tente mais tarde.', 429); } }
     if (!u?.ativo || !(u.senha || rede) || !certa) { if (u) await this.errou(u.id, par); await this.aud(u?.id ?? null, 'falha de entrada', String(login).slice(0, 80)); throw new Erro('Login ou senha incorretos', 401); }
     if (u.totp) return { token: await this.sessao(u.id, true), segundo: true };
     await this.b.q('UPDATE usuarios SET falhas=0, bloqueado_ate=NULL, ultimo=now() WHERE id=$1', [u.id]);
@@ -81,7 +86,7 @@ export class Acesso {
     exigirSenha(this.p, nova); if (nova === atual) throw new Erro('Escolha uma senha diferente da atual');
     await this.b.q('UPDATE usuarios SET senha=$2, trocar=false WHERE id=$1', [id, await cifrar(nova)]); await this.b.q('DELETE FROM sessoes WHERE usuario=$1', [id]); await this.aud(id, 'troca de senha', u.login);
   }
-  async iniciarMfa(id, login) { const s = para32(randomBytes(20)); return { segredo: s, pacote: guardar(JSON.stringify({ id, s, ate: Date.now() + 6e5 })), endereco: `otpauth://totp/${encodeURIComponent(`Panthera SecOps:${login}`)}?secret=${s}&issuer=Panthera%20SecOps` }; }
+  async iniciarMfa(id, login) { const s = para32(randomBytes(20)), endereco = `otpauth://totp/${encodeURIComponent(`Panthera SecOps:${login}`)}?secret=${s}&issuer=Panthera%20SecOps`; return { segredo: s, qr: qr(endereco), pacote: guardar(JSON.stringify({ id, s, ate: Date.now() + 6e5 })), endereco }; }
   async confirmarMfa(id, pacote, cod) {
     let d; try { d = JSON.parse(abrir(pacote)); } catch (e) { if (e.codigo) throw e; throw new Erro('Comece de novo'); }
     if (d.id !== id || d.ate < Date.now()) throw new Erro('O tempo acabou. Comece de novo.');
@@ -92,10 +97,20 @@ export class Acesso {
 
   /* ---------- pessoa que vem de fora ---------- */
   /* Acha ou cria a conta. Só valem grupos que existem aqui; o de administradores nunca vem de fora. grupos nulo: o provedor não informou, mantém os atuais. */
-  async externo({ ext, login, nome, email, grupos }) {
+  async externo({ ext, login, nome, email, grupos, origem, chaves = [] }) {
     const vem = new Set((grupos || []).map(x => String(x).trim().toLowerCase())), gs = this.p.listar('grupo').filter(g => g.id !== 'administradores' && [g.id, g.nome, ...(g.diretorio || [])].some(x => vem.has(String(x).toLowerCase()))).map(g => g.id), busca = () => this.b.um('SELECT * FROM usuarios WHERE externo=$1', [ext]);
     const semGrupo = async () => { await this.aud(null, 'login externo sem grupo', String(login).slice(0, 80)); throw new Erro('Sua conta ainda não tem acesso. Peça à administração um grupo no diretório.', 403); };
     let u = await busca(); login = String(login);
+    /* Com SCIM, quem diz quem existe e em que grupo está é o provedor. O primeiro login só liga a conta que ele criou. */
+    if (!u && this.scim) {
+      const ks = chaves.map(String), l = await this.b.q("SELECT * FROM usuarios WHERE scim='ativo' AND (scim_dados->>'externalId'=ANY($1) OR lower(scim_dados->>'userName')=ANY($2)) LIMIT 2", [ks, ks.map(k => k.toLowerCase())]);
+      const nega = async m => { await this.aud(null, 'login externo recusado', login.slice(0, 80), m); throw new Erro(m, 403); };
+      if (l.length !== 1) await nega('Sua conta ainda não foi criada pela organização. Fale com a administração.');
+      /* Mesmo provedor com outro identificador é outra pessoa usando um nome que já foi de alguém. */
+      if (l[0].externo?.startsWith(origem) || (!l[0].externo && !await this.b.um('UPDATE usuarios SET externo=$2 WHERE id=$1 AND externo IS NULL RETURNING id', [l[0].id, ext]) && !await busca())) await nega('Esta conta está ligada a outro login. Fale com a administração.');
+      u = await busca() || l[0];
+    }
+    if (u?.scim === 'ativo') { if (!u.ativo) throw new Erro('Conta desativada', 403); if (!u.grupos.length) await semGrupo(); return u; }
     if (!u) {
       if (!gs.length) await semGrupo();
       let l = login.replace(/[^\p{L}\p{N}._@-]/gu, '_').slice(0, 70); if (l.length < 2 || await this.b.um('SELECT 1 FROM usuarios WHERE lower(login)=lower($1)', [l])) l = `${l.slice(0, 60)}-${resumo(ext).slice(0, 8)}`;
@@ -142,7 +157,7 @@ export class Acesso {
     if (st.ate < Date.now() || !q.get('state') || q.get('state') !== st.estado || !q.get('code')) throw new Erro('O login não foi concluído. Tente de novo.', 401);
     const m = await this.descobrir(), r = await pega(m.token_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: o.volta, client_id: o.cliente, ...(o.segredo ? { client_secret: o.segredo } : {}), code_verifier: st.prova }) });
     const c = this.conferirToken(r.id_token, m, o, st.nonce), ext = `${o.emissor}|${c.sub}`;
-    const u = await this.externo({ ext, login: c.preferred_username || c.email || c.sub, nome: c.name || c.email || c.sub, email: c.email_verified === false ? null : c.email, grupos: c[o.grupos] === undefined ? null : [].concat(c[o.grupos]) });
+    const u = await this.externo({ ext, origem: `${o.emissor}|`, chaves: [c[this.env.OIDC_CAMPO_ID || 'sub']].filter(x => typeof x === 'string' && x), login: c.preferred_username || c.email || c.sub, nome: c.name || c.email || c.sub, email: c.email_verified === false ? null : c.email, grupos: c[o.grupos] === undefined ? null : [].concat(c[o.grupos]) });
     return this.abrirExterno(u);
   }
   conferirToken(jwt, m, o, nonce) {
