@@ -5,7 +5,8 @@ import { conferirAuditoria, Trabalho } from '../motor/trabalho.js';
 import { analisar, calcular, camposUsados, NOMES_FUNCOES } from '../motor/formula.js';
 import { buscaGlobal, executar } from '../motor/relatorios.js';
 import { csv, xlsx } from '../motor/planilha.js';
-import { interpretar } from '../motor/feeds.js';
+import { DE_FORA, interpretar } from '../motor/feeds.js';
+import { cifrarSegredo, mesmoDestino, validar } from './conectores.js';
 import { vazio } from '../motor/comum/condicoes.js';
 import { validarFluxo } from '../motor/fluxo.js';
 import { aleatorio, cifrar, parametros, resumo } from './acesso.js';
@@ -30,6 +31,11 @@ const naoLidos = async (p, u) => (await p.banco.um('SELECT count(*) n FROM aviso
 const vistaDepois = (p, u, id) => p.ler(u).pegar(id).then(r => p.ler(u).vista(r), e => { if (e.codigo === 404) return { semAcesso: true }; throw e; });
 const gravar = async (p, u, id, fn) => { await p.trabalhar(u, fn); return vistaDepois(p, u, id); };
 
+/* A senha guardada só continua valendo para o mesmo servidor e usuário. */
+function segredoDoFeed(antes, f, novo) {
+  if (novo) return cifrarSegredo(novo); if (!antes?.segredo) throw new Erro('Informe a senha');
+  if (antes.tipo !== f.tipo || !mesmoDestino(antes.conexao, f.conexao)) throw new Erro('O servidor ou o usuário mudou. Digite a senha de novo.'); return antes.segredo;
+}
 export const ROTAS = {
   'GET inicio': async ({ p, u, quem, acesso }) => {
     const paineis = p.listar('painel').filter(x => vePainel(u, x)), ids = new Set(paineis.map(x => x.id)), meus = paineis.filter(x => x.dono).map(x => x.id);
@@ -190,16 +196,26 @@ export const ROTAS = {
     if (n.exigirMfa && (process.env.CHAVE_SEGREDOS || '').length < 32) throw new Erro('Para exigir o segundo fator, defina antes a variável CHAVE_SEGREDOS no servidor');
     await p.mudarMeta(async t => { await p.gravarObjeto(t, 'parametros', n); await auditar(p, t, u, 'alterar parâmetros de segurança', '', JSON.stringify(n)); }); return n;
   },
-  'GET admin/feeds': async ({ p, u }) => { pagina(u, 'feeds'); const ex = await p.banco.q('SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY feed ORDER BY id DESC) k FROM execucoes) x WHERE k<=10 ORDER BY id DESC'); return p.listar('feed').map(({ token, cabecalhos, ...f }) => ({ ...f, temToken: !!token, ...(u.admin && cabecalhos ? { nomesCabecalhos: Object.keys(cabecalhos) } : {}), execucoes: ex.filter(e => e.feed === f.id) })); },
+  'GET admin/feeds': async ({ p, u }) => { pagina(u, 'feeds'); const ex = await p.banco.q('SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY feed ORDER BY id DESC) k FROM execucoes) x WHERE k<=10 ORDER BY id DESC'); return p.listar('feed').map(({ token, cabecalhos, segredo, conexao, ...f }) => ({ ...f, temToken: !!token, temSegredo: !!segredo, ...(u.admin && conexao ? { conexao } : {}), ...(u.admin && cabecalhos ? { nomesCabecalhos: Object.keys(cabecalhos) } : {}), execucoes: ex.filter(e => e.feed === f.id) })); },
   'PUT admin/feeds': async ({ p, u, corpo }) => {
-    soAdmin(u); const antes = corpo.id && p.objeto('feed', corpo.id), { execucoes, temToken, nomesCabecalhos, token, ...f } = corpo;
-    if (!f.nome?.trim() || !['http', 'rss', 'arquivo', 'webhook', 'copia'].includes(f.tipo)) throw new Erro('Informe nome e tipo do feed');
+    soAdmin(u); const antes = corpo.id && p.objeto('feed', corpo.id), { execucoes, temToken, temSegredo, nomesCabecalhos, token, segredo: _, segredoNovo, ...f } = corpo; let segredo;
+    if (!f.nome?.trim() || !['http', 'rss', 'arquivo', 'webhook', 'copia', ...DE_FORA].includes(f.tipo)) throw new Erro('Informe nome e tipo do feed');
     if (f.tipo !== 'copia') { const a = p.app(f.alvo); if (!arr(f.mapa).length) throw new Erro('Mapeie ao menos um campo'); for (const m of f.mapa) if (!a.por.has(m.para)) throw new Erro(`Campo de destino desconhecido: ${m.para}`); for (const k of arr(f.chave)) if (!a.por.has(k)) throw new Erro(`Campo-chave desconhecido: ${k}`); }
     if (['http', 'rss'].includes(f.tipo) && !/^https?:\/\//.test(f.url || '')) throw new Erro('Informe um endereço http ou https');
-    await p.mudarMeta(async t => { await p.gravarObjeto(t, 'feed', { ...f, id: f.id || novoId(), token: antes?.token, cabecalhos: f.cabecalhos || antes?.cabecalhos }); await auditar(p, t, u, 'gravar feed', f.nome); }); return { ok: true };
+    if (DE_FORA.includes(f.tipo)) {
+      if (!arr(f.chave).length || arr(f.chave).some(k => !f.mapa.some(m => m.para === k))) throw new Erro('Escolha o campo que identifica o registro e ponha ele no mapa: é o que evita duplicar'); f.conexao = validar(f);
+      segredo = segredoDoFeed(antes, f, segredoNovo);
+    } else delete f.conexao;
+    await p.mudarMeta(async t => { await p.gravarObjeto(t, 'feed', { ...f, segredo, id: f.id || novoId(), token: antes?.token, cabecalhos: f.cabecalhos || antes?.cabecalhos }); await auditar(p, t, u, 'gravar feed', f.nome); }); return { ok: true };
   },
-  'DELETE admin/feeds/:id': async ({ p, u, partes }) => { soAdmin(u); await p.mudarMeta(async t => { await p.apagarObjeto(t, 'feed', partes[2]); await auditar(p, t, u, 'excluir feed', partes[2]); }); return { ok: true }; },
-  'POST admin/feeds/:id/rodar': async ({ p, feeds, u, partes, corpo }) => { pagina(u, 'feeds'); await p.trabalhar(u, w => w.auditar('rodar feed', partes[2])); return feeds.rodar(partes[2], corpo.conteudo); },
+  'DELETE admin/feeds/:id': async ({ p, u, partes }) => { soAdmin(u); await p.mudarMeta(async t => { await p.apagarObjeto(t, 'feed', partes[2]); await t.q('DELETE FROM feed_estado WHERE feed=$1', [partes[2]]); await auditar(p, t, u, 'excluir feed', partes[2]); }); return { ok: true }; },
+  'POST admin/feeds/:id/rodar': async ({ p, feeds, u, partes, corpo }) => { pagina(u, 'feeds'); await p.trabalhar(u, w => w.auditar('rodar feed', partes[2]));
+    /* Pode demorar mais que o pedido: vai para a fila e o resultado aparece nas execuções. */
+    const f = p.objeto('feed', partes[2]); if (DE_FORA.includes(f?.tipo)) { if (!f.ativo) throw new Erro('Ative o feed antes de rodar'); await p.enfileirar(p.banco, 'feed', { feed: f.id }, `feed:${f.id}`); return { naFila: true }; }
+    return feeds.rodar(partes[2], corpo.conteudo); },
+  'POST admin/feeds/:id/provar': async ({ p, feeds, u, partes, corpo }) => { soAdmin(u); const antes = p.objeto('feed', partes[2]), { segredoNovo, segredo: _, ...f } = corpo?.tipo ? corpo : antes || {}; if (!DE_FORA.includes(f.tipo)) throw new Erro('Este tipo de feed não tem teste');
+    f.conexao = validar(f); f.segredo = segredoDoFeed(antes, f, segredoNovo); await p.trabalhar(u, w => w.auditar('testar feed', f.nome || partes[2], `${f.conexao.servidor}:${f.conexao.porta}`)); return feeds.provar(f);
+  },
   'POST admin/feeds/:id/token': async ({ p, u, partes }) => { soAdmin(u); const f = p.objeto('feed', partes[2]); if (f?.tipo !== 'webhook') throw new Erro('Só feeds de webhook têm token'); const token = aleatorio(); await p.mudarMeta(async t => { await p.gravarObjeto(t, 'feed', { ...f, token: resumo(token) }); await auditar(p, t, u, 'gerar token de feed', f.nome); }); return { token }; },
   'GET admin/fluxos': async ({ p, u }) => {
     pagina(u, 'fluxos'); const r = [];
@@ -212,12 +228,12 @@ export const ROTAS = {
   'GET admin/saude': async ({ p, u }) => { soAdmin(u); const [f, m, t, n] = await Promise.all([p.banco.q('SELECT tipo,estado,count(*) total,min(criada) desde FROM fila GROUP BY 1,2 ORDER BY 2,3 DESC'), p.banco.q("SELECT id,tipo,erro,tentativas,criada FROM fila WHERE estado='morta' ORDER BY id DESC LIMIT 50"), p.banco.q('SELECT app,count(*) total FROM registros GROUP BY app ORDER BY 2 DESC'), p.banco.um('SELECT pg_database_size(current_database()) banco,(SELECT count(*) FROM sessoes WHERE vista>now()-interval \'30 minutes\') sessoes')]); return { fila: f, mortas: m, registros: t.map(x => ({ nome: p.apps.get(x.app)?.nome || x.app, total: x.total })), ...n }; },
   'POST admin/saude': async ({ p, u, corpo }) => { soAdmin(u); await p.banco.q(corpo.descartar ? "DELETE FROM fila WHERE id=$1 AND estado='morta'" : "UPDATE fila SET estado='pendente',tentativas=0,rodar_em=now() WHERE id=$1 AND estado='morta'", [Number(corpo.id) || 0]); await p.trabalhar(u, w => w.auditar(corpo.descartar ? 'descartar tarefa' : 'repetir tarefa', corpo.id)); return { ok: true }; },
   'GET admin/auditoria': async ({ p, u, url }) => { pagina(u, 'auditoria'); const ate = Number(url.searchParams.get('ate')) || 9e15, ls = await p.banco.q('SELECT id,quando,usuario,acao,alvo,detalhe FROM auditoria WHERE id<$1 ORDER BY id DESC LIMIT 200', [ate]); return { ...(url.searchParams.has('conferir') ? { conferencia: await conferirAuditoria(p.banco) } : {}), linhas: ls.map(l => ({ ...l, usuario: l.usuario ? p.pessoa(`u:${l.usuario}`) : '' })) }; },
-  'GET admin/pacote': async ({ p, u }) => { soAdmin(u); await p.trabalhar(u, w => w.auditar('exportar pacote')); return { formato: 'panthera-secops', versao: 1, apps: [...p.apps.values()].map(a => Plataforma.limpo(a)), ...Object.fromEntries(['relatorio', 'painel', 'espaco', 'feed'].map(t => [t, p.listar(t).filter(o => !o.dono).map(({ token, cabecalhos, ...o }) => o)])) }; },
+  'GET admin/pacote': async ({ p, u }) => { soAdmin(u); await p.trabalhar(u, w => w.auditar('exportar pacote')); return { formato: 'panthera-secops', versao: 1, apps: [...p.apps.values()].map(a => Plataforma.limpo(a)), ...Object.fromEntries(['relatorio', 'painel', 'espaco', 'feed'].map(t => [t, p.listar(t).filter(o => !o.dono).map(({ token, cabecalhos, segredo, ...o }) => o)])) }; },
   'POST admin/pacote': async ({ p, u, corpo }) => {
     soAdmin(u); if (corpo.formato !== 'panthera-secops' || !Array.isArray(corpo.apps)) throw new Erro('Este arquivo não é um pacote do Panthera SecOps');
     const juntas = new Map([...p.apps, ...corpo.apps.map(a => [a.id, a])]), erros = corpo.apps.flatMap(a => p.validarApp(a, juntas).map(e => `${a.nome}: ${e}`)), ord = o => JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
     const plano = corpo.apps.map(a => { const x = p.apps.get(a.id); return { nome: a.nome, situacao: !x ? 'nova' : ord(Plataforma.limpo(x)) === ord(a) ? 'igual' : 'muda' }; }); if (corpo.simular || erros.length) return { erros, plano };
-    await p.mudarMeta(async t => { for (const a of corpo.apps) if (!p.apps.has(a.id)) await t.q('INSERT INTO apps(id,meta) VALUES($1,$2)', [a.id, a]); await p.mudou(t); for (const a of corpo.apps) if (plano.find(x => x.nome === a.nome).situacao !== 'igual') await p.gravarApp(t, a); for (const k of ['relatorio', 'painel', 'espaco', 'feed']) for (const o of arr(corpo[k])) { const v = p.objeto(k, o.id); await p.gravarObjeto(t, k, { ...o, dono: null, ...(k === 'feed' ? { token: v?.token, cabecalhos: v?.cabecalhos } : {}) }); } await auditar(p, t, u, 'instalar pacote', `${corpo.apps.length} aplicações`); });
+    await p.mudarMeta(async t => { for (const a of corpo.apps) if (!p.apps.has(a.id)) await t.q('INSERT INTO apps(id,meta) VALUES($1,$2)', [a.id, a]); await p.mudou(t); for (const a of corpo.apps) if (plano.find(x => x.nome === a.nome).situacao !== 'igual') await p.gravarApp(t, a); for (const k of ['relatorio', 'painel', 'espaco', 'feed']) for (const o of arr(corpo[k])) { const v = p.objeto(k, o.id); await p.gravarObjeto(t, k, { ...o, dono: null, ...(k === 'feed' ? { token: v?.token, cabecalhos: v?.cabecalhos, segredo: v?.tipo === o.tipo && mesmoDestino(v.conexao, o.conexao) ? v.segredo : undefined } : {}) }); } await auditar(p, t, u, 'instalar pacote', `${corpo.apps.length} aplicações`); });
     return { erros, plano, instalado: true };
   },
 };

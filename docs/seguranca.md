@@ -10,6 +10,7 @@ Achou uma falha? Use **Security, Report a vulnerability** neste repositório. N�
 | SAML 2.0 | Só aceita resposta a um pedido feito aqui, uma vez, no navegador que começou. A asserção precisa vir assinada com SHA-256 ou maior. Recusa asserção extra, assinatura fora do lugar, comentário, DOCTYPE e asserção cifrada |
 | LDAP | LDAPS ou StartTLS com certificado conferido. A senha é conferida no diretório e não é guardada. Senha vazia não chega ao diretório e o login digitado não altera o filtro. Conta com senha local nunca é assumida por um login igual na rede |
 | SCIM 2.0 | Token próprio de 32 caracteres ou mais. Só alcança contas e grupos que o provedor criou ou ligou, nunca conta com senha local nem o grupo de administradores. Desligar a conta encerra sessões e tokens na hora. Tudo vai para a auditoria |
+| Feeds | A senha do servidor de origem fica cifrada com a `CHAVE_SEGREDOS`, não volta para a tela, não sai nos pacotes e precisa ser digitada de novo se o servidor ou o usuário mudar. TLS com certificado conferido, sem rebaixar sozinho. No SFTP, a senha só segue depois de conferir a impressão digital do servidor |
 | Sessão | Só o resumo do token fica no banco. Cookie `HttpOnly` e `SameSite=Strict`. Vence por inatividade e por tempo máximo |
 | Permissão | Por papel e aplicação, por registro e por campo. Vale na leitura, busca, total, gráfico, exportação, histórico e API |
 | Pedido forjado | Toda escrita exige um cabeçalho próprio, além do `SameSite` |
@@ -23,6 +24,8 @@ Achou uma falha? Use **Security, Report a vulnerability** neste repositório. N�
 ## O que isto não resolve
 
 - Quem administra o PostgreSQL pode desligar a proteção da trilha e refazer a cadeia inteira. Envie os logs para outro sistema se isso importa.
-- Os dados não são cifrados pela aplicação, fora as chaves do segundo fator. Cifre o disco e o backup.
+- Os dados não são cifrados pela aplicação, fora as chaves do segundo fator e as senhas dos feeds. Cifre o disco e o backup.
+- O remetente de um e-mail pode ser forjado. O filtro de remetentes de um feed organiza, não protege: confie só no que o seu servidor de e-mail já validou.
+- Um feed de banco sempre desfaz a transação, mas o SQL Server não tem transação só de leitura. Use em todos os bancos uma conta que só lê.
 - Não houve auditoria externa nem teste de invasão independente.
 - Não há certificação. O projeto ajuda a organizar o trabalho, mas não garante conformidade com lei ou norma.

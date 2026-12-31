@@ -5,11 +5,12 @@ import { Feeds } from '../motor/feeds.js';
 import { Trabalhador } from './trabalhador.js';
 import { Acesso } from './acesso.js';
 import { criarCorreio } from './correio.js';
+import { conectar } from './conectores.js';
 import { criarServidor } from './http.js';
 import { instalar } from '../conteudo/instalar.js';
 
 export async function criarNo(url, { conexoes = 20, tarefas = 4, instalarSe = true, env = process.env, ...http } = {}) {
-  const banco = new Banco(url, { max: conexoes }), p = new Plataforma(banco), feeds = new Feeds(p), acesso = new Acesso(p, env);
+  const banco = new Banco(url, { max: conexoes }), p = new Plataforma(banco), feeds = new Feeds(p, { conectar }), acesso = new Acesso(p, env);
   p.correio = criarCorreio(env);
   await banco.migrar(); await p.atualizar();
   let nova = false;

@@ -22,9 +22,9 @@ const para32 = b => { let s = '', v = 0, n = 0; for (const x of b) { v = (v << 8
 const de32 = s => { const o = []; let v = 0, n = 0; for (const c of s) { v = (v << 5) | B32.indexOf(c); n += 5; if (n >= 8) { o.push((v >>> (n - 8)) & 255); n -= 8; } v &= 4095; } return Buffer.from(o); };
 export function codigoTotp(seg, passo) { const c = Buffer.alloc(8); c.writeBigUInt64BE(BigInt(passo)); const h = createHmac('sha1', de32(seg)).update(c).digest(), i = h[19] & 15; return String((h.readUInt32BE(i) & 0x7fffffff) % 1e6).padStart(6, '0'); }
 /* O segredo do segundo fator fica cifrado com a chave da instalação, fora do banco. */
-const chave = () => { const k = process.env.CHAVE_SEGREDOS; if (!k || k.length < 32) throw new Erro('O segundo fator exige a variável CHAVE_SEGREDOS com 32 caracteres ou mais. Peça à administração.', 503); return createHash('sha256').update(k).digest(); };
-const guardar = s => { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', chave(), iv), d = Buffer.concat([c.update(s), c.final()]); return Buffer.concat([iv, c.getAuthTag(), d]).toString('base64'); };
-const abrir = g => { const b = Buffer.from(g, 'base64'), d = createDecipheriv('aes-256-gcm', chave(), b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return d.update(b.subarray(28)).toString() + d.final('utf8'); };
+const chave = () => { const k = process.env.CHAVE_SEGREDOS; if (!k || k.length < 32) throw new Erro('Guardar segredos exige a variável CHAVE_SEGREDOS com 32 caracteres ou mais. Peça à administração.', 503); return createHash('sha256').update(k).digest(); };
+export const guardar = s => { const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', chave(), iv), d = Buffer.concat([c.update(s), c.final()]); return Buffer.concat([iv, c.getAuthTag(), d]).toString('base64'); };
+export const abrir = g => { const b = Buffer.from(g, 'base64'), d = createDecipheriv('aes-256-gcm', chave(), b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return d.update(b.subarray(28)).toString() + d.final('utf8'); };
 const passoValido = (seg, cod) => { const agora = Math.floor(Date.now() / 30000); return [agora, agora - 1, agora + 1].find(x => /^\d{6}$/.test(cod) && timingSafeEqual(Buffer.from(codigoTotp(seg, x)), Buffer.from(cod))); };
 
 /* O QR Code é desenhado aqui: a chave não passa por nenhum serviço de fora. */

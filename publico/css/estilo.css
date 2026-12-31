@@ -56,7 +56,7 @@ h3 { color: var(--t0); font-size: 14px; font-weight: 600; }
 .painel + .painel, .painel + form, .abas + .painel { margin-top: 16px; }
 .painel > h2 { margin-bottom: 12px; }
 .pilha { display: grid; gap: 14px; } .pilha > * { min-width: 0; }
-.duas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.duas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; } .duas > .largo { grid-column: 1 / -1; }
 
 /* controles */
 input:not([type]), input[type=text], input[type=search], input[type=password], input[type=email], input[type=number], input[type=date], input[type=datetime-local], select, textarea, .botao { min-height: 36px; padding: 0 10px; border: 1px solid var(--d4); border-radius: 6px; background: var(--d7); color: var(--t0); max-width: 100%; }

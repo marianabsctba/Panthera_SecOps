@@ -23,7 +23,7 @@ O proxy atende só na própria máquina. Antes de abrir:
 | Variável | Para que serve | Padrão |
 | --- | --- | --- |
 | `DATABASE_URL` | Conexão com o PostgreSQL (testado no 18), com a extensão `pg_trgm` | obrigatória |
-| `CHAVE_SEGREDOS` | Cifra as chaves do segundo fator. Ao menos 32 caracteres. **Se perder, todos refazem o segundo fator** | |
+| `CHAVE_SEGREDOS` | Cifra as chaves do segundo fator e as senhas dos feeds. Ao menos 32 caracteres. **Se perder, todos refazem o segundo fator e as senhas dos feeds são digitadas de novo** | |
 | `SENHA_INICIAL` | Senha provisória do `admin`. Vazia, uma é sorteada e aparece no terminal | |
 | `PORTA`, `ENDERECO` | Onde o nó escuta | `8150`, `127.0.0.1` |
 | `HTTPS` | `1` quando o proxy tem TLS: cookie `Secure` e HSTS | `0` |
@@ -36,6 +36,7 @@ O proxy atende só na própria máquina. Antes de abrir:
 | `TOKEN_METRICAS` | Libera `/metricas` com `Authorization: Bearer` | desligado |
 | `SMTP_URL`, `SMTP_DE` | E-mail. Exemplo: `smtps://usuario:senha@servidor:465` | desligado |
 | `OIDC_EMISSOR`, `OIDC_CLIENTE`, `OIDC_SEGREDO`, `OIDC_NOME`, `OIDC_CAMPO_GRUPOS` | Login único. Volta em `URL_PUBLICA/api/oidc/volta` | desligado |
+| `CA_EXTRA` | No Docker, certificado da autoridade interna: `/app/certificados/arquivo.pem`. Fora dele, use `NODE_EXTRA_CA_CERTS` | |
 | `SCIM_TOKEN` | Liga o SCIM em `/scim/v2`. Ver [Contas pelo provedor](#contas-pelo-provedor-scim-20) | desligado |
 
 ## Login da organização
@@ -91,6 +92,32 @@ Não há operação em lote, ordenação nem grupo dentro de grupo. O filtro ace
 ### O que foi testado
 
 A cada envio, o GitHub Actions entra por SAML e OpenID Connect em um Keycloak e por LDAPS e StartTLS em um OpenLDAP. O SCIM passa pelo [scim2-tester](https://github.com/python-scim/scim2-tester) no modo estrito, com uma diferença intencional: `active` vazio é recusado. Active Directory, AD FS, Entra ID, Okta e gov.br ainda não foram testados.
+
+## Feeds que buscam em outro servidor
+
+Em **Administração, Feeds de dados**, o tipo escolhe a origem. Exigem `CHAVE_SEGREDOS`. O botão **Testar** conecta e mostra os primeiros itens sem gravar nada.
+
+| Origem | Como lê | Limites por rodada |
+| --- | --- | --- |
+| SFTP, FTPS ou FTP | Arquivos CSV ou JSON de uma pasta. Depois de gravar, deixa, move ou apaga | 200 arquivos de até 20 MB |
+| Caixa de e-mail (IMAP) | A mensagem ou os anexos. Senha ou OAuth 2.0 por credencial do cliente | 500 mensagens de até 25 MB |
+| Banco | Um `SELECT` no PostgreSQL, MySQL, MariaDB, SQL Server ou Oracle | 20 mil linhas |
+
+Se sobrar, a leitura continua em seguida. Cada feed roda em um nó por vez.
+
+- **Campo que identifica o registro** é obrigatório. Depois de uma queda, o último lote é lido de novo, e é esse campo que evita a duplicata.
+- O que falha é tentado de novo nas rodadas seguintes, até 5 vezes. Depois disso o feed segue em frente e o arquivo fica onde está. O motivo aparece em **Últimas execuções**.
+- **SFTP:** na primeira vez, **Testar** mostra a impressão digital do servidor. Confirme com quem cuida dele e cole no feed.
+- **E-mail:** os campos são `id`, `de`, `de_nome`, `para`, `cc`, `assunto`, `data`, `texto`, `anexos` e `autenticacao`. Use `id` como identificador.
+- **Banco:** crie uma conta que só lê. Para trazer só o que mudou:
+
+```sql
+SELECT id, titulo, alterado_em FROM chamados WHERE alterado_em >= :ultimo ORDER BY alterado_em
+```
+
+Aqui a coluna de controle é `alterado_em`. Prefira `>=`: com `>`, uma linha gravada no mesmo instante da última pode ficar de fora.
+
+A cada envio, o GitHub Actions lê de um OpenSSH, um vsftpd, um Dovecot, um PostgreSQL, um MySQL, um SQL Server e um Oracle. Ainda não foram testados: Microsoft 365, Gmail, MariaDB, Oracle com TLS e servidores FTP do Windows.
 
 ## Backup
 

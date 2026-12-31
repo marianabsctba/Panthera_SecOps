@@ -2,6 +2,7 @@
 import { setTimeout as espera } from 'node:timers/promises';
 import { executar } from '../motor/relatorios.js';
 import { csv } from '../motor/planilha.js';
+import { DE_FORA } from '../motor/feeds.js';
 import { log } from './log.js';
 
 const TRAVA_MIN = 10, MAX = 8;
@@ -68,7 +69,7 @@ export class Trabalhador {
           const feitos = new Map((await t.q("SELECT chave,valor FROM config WHERE chave LIKE 'agenda:%'")).map(x => [x.chave.slice(7), Date.parse(x.valor)])), agora = Date.now();
           const vence = async (nome, min, tipo, dados) => { if (agora - (feitos.get(nome) || 0) < min * 6e4) return; await this.p.enfileirar(t, tipo, dados, nome); await t.q('INSERT INTO config VALUES($1,$2) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor', [`agenda:${nome}`, new Date(agora).toISOString()]); };
           await vence('relogio', 5, 'relogio', { depois: 0 }); await vence('faxina', 1440, 'faxina', {});
-          for (const f of this.p.listar('feed')) if (f.ativo && f.intervalo && ['http', 'rss'].includes(f.tipo)) await vence(`feed:${f.id}`, Math.max(1, f.intervalo), 'feed', { feed: f.id });
+          for (const f of this.p.listar('feed')) if (f.ativo && f.intervalo && ['http', 'rss', ...DE_FORA].includes(f.tipo)) await vence(`feed:${f.id}`, Math.max(1, f.intervalo), 'feed', { feed: f.id });
           for (const a of this.p.listar('assinatura')) await vence(`assinatura:${a.id}`, a.frequencia === 'semanal' ? 10080 : 1440, 'assinatura', { id: a.id });
         });
       } catch (e) { log('erro', 'agenda falhou', { erro: e.message }); }

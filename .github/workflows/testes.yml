@@ -78,6 +78,24 @@ jobs:
           DATABASE_URL: postgres://panthera:so-para-o-teste@127.0.0.1:5432/scim
       - if: failure()
         run: tail -n 40 /tmp/login/panthera.log; docker logs --tail 40 keycloak
+  feeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Sobe servidores de arquivos, e-mail e bancos
+        run: bash implantacao/servidores-feeds.sh
+      - name: Confere a leitura em cada um
+        run: node implantacao/conferir-feeds.js
+        env:
+          NODE_EXTRA_CA_CERTS: /tmp/feeds/ca.pem
+      - if: failure()
+        run: for c in pg my ms ora dc; do echo "== $c"; docker logs --tail 25 $c; done; sudo cat /tmp/feeds/vsftpd.log
   implantacao:
     runs-on: ubuntu-latest
     timeout-minutes: 10

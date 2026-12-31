@@ -1,4 +1,4 @@
-/* Alimentação de dados: traz de fora (HTTP, RSS, arquivo, webhook) ou copia de uma aplicação para outra. */
+/* Alimentação de dados: traz de fora (HTTP, RSS, arquivo, webhook, FTP, e-mail, banco) ou copia de uma aplicação para outra. */
 import { avaliar, vazio } from './comum/condicoes.js';
 import { arr, Erro } from './base.js';
 
@@ -50,14 +50,16 @@ export function mapear(mapa, item) {
   return r;
 }
 
+/* Estes leem de outro servidor em lotes, lembram onde pararam e exigem a chave: repetir um lote não pode duplicar. */
+export const DE_FORA = ['ftp', 'email', 'banco'], RODADA_MS = 3e5;
 const SIS = p => p.constructor.SISTEMA;
 
 export class Feeds {
-  constructor(p, { buscar = fetch } = {}) { this.p = p; this.buscar = buscar; }
+  constructor(p, { buscar = fetch, conectar } = {}) { this.p = p; this.buscar = buscar; this.conectar = conectar; }
   feed(id) { const f = this.p.objeto('feed', id); if (!f) throw new Erro('Feed não encontrado', 404); return f; }
   async rodar(id, conteudo) {
     const f = this.feed(id), t0 = Date.now();
-    if (f.tipo === 'copia') return this.copiarTodos(f);
+    if (f.tipo === 'copia') return this.copiarTodos(f); if (DE_FORA.includes(f.tipo)) return this.rodarFora(f, t0);
     try {
       let corpo = conteudo;
       if (corpo === undefined) {
@@ -74,6 +76,23 @@ export class Feeds {
       return await this.anotar(id, t0, await this.receber(f, interpretar(corpo, f.tipo === 'rss' ? 'rss' : f.formato || 'json', f.raiz)));
     } catch (e) { await this.anotar(id, t0, { lidos: 0, criados: 0, atualizados: 0, falhas: 1, erros: [e.message] }); throw e; }
   }
+  async rodarFora(f, t0) {
+    const b = this.p.banco, alvo = JSON.stringify([f.tipo, f.conexao]), r = { lidos: 0, criados: 0, atualizados: 0, ignorados: 0, falhas: 0, erros: [] }; let mais = false;
+    /* Um nó por vez. Se ele cair, o prazo vence e outro assume; a vez impede que o antigo grave por cima. */
+    const e = await b.um("INSERT INTO feed_estado(feed,ocupado,vez) VALUES($1,now()+interval '10 minutes',1) ON CONFLICT(feed) DO UPDATE SET ocupado=excluded.ocupado, vez=feed_estado.vez+1 WHERE feed_estado.ocupado IS NULL OR feed_estado.ocupado<now() RETURNING dados,vez", [f.id]); if (!e) throw new Erro('Este feed já está rodando', 409);
+    const estado = e.dados.alvo === alvo ? e.dados : { alvo, leitura: {} }, grava = async () => { if (!await b.um("UPDATE feed_estado SET dados=$2, ocupado=now()+interval '10 minutes' WHERE feed=$1 AND vez=$3 RETURNING feed", [f.id, estado, e.vez])) throw new Erro('Outro nó assumiu este feed', 409); };
+    try {
+      for await (const l of this.conectar(f, estado.leitura)) {
+        if (l.mais) { mais = true; break; } if (l.aviso) { r.erros.push(l.aviso); continue; }
+        const x = l.erro ? { lidos: 0, criados: 0, atualizados: 0, ignorados: 0, falhas: 1, erros: [l.erro] } : await this.receber(f, l.itens); for (const k of ['lidos', 'criados', 'atualizados', 'ignorados', 'falhas']) r[k] += x[k]; r.ignorados += l.ignorados || 0; r.erros.push(...x.erros.map(m => (l.erro ? m : `${l.origem}, ${m}`)));
+        if (await l.feito(x.falhas)) r.erros.push(`${l.origem}: não deu certo em várias tentativas e não será lido de novo`); await grava(); if (Date.now() - t0 > RODADA_MS) { mais = true; break; }
+      }
+      await grava();
+    } catch (x) { r.falhas++; r.erros.push(x.message); await this.anotar(f.id, t0, r); throw x; } finally { await b.q('UPDATE feed_estado SET ocupado=NULL WHERE feed=$1 AND vez=$2', [f.id, e.vez]).catch(() => {}); }
+    if (mais) await this.p.enfileirar(b, 'feed', { feed: f.id }, `feed:${f.id}`); return this.anotar(f.id, t0, r);
+  }
+  /* Mostra o que viria, sem gravar nem marcar nada como lido. */
+  async provar(f) { const itens = []; if (!DE_FORA.includes(f.tipo)) throw new Erro('Este tipo de feed não tem teste'); for await (const l of this.conectar(f, {}, { teste: true })) { if (l.erro || l.aviso) throw new Erro(l.erro || l.aviso); if (l.mais) break; itens.push(...l.itens.slice(0, 3)); if (itens.length >= 3) break; } return { itens: itens.slice(0, 3), campos: [...new Set(itens.flatMap(x => (x && typeof x === 'object' ? Object.keys(x) : [])))] }; }
   async anotar(id, t0, r) {
     const estado = r.falhas ? (r.criados + r.atualizados ? 'parcial' : 'falhou') : 'ok';
     if (id) await this.p.banco.q('INSERT INTO execucoes(feed,quando,ms,estado,lidos,criados,atualizados,falhas,detalhe) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)', [id, new Date().toISOString(), Date.now() - t0, estado, r.lidos, r.criados, r.atualizados, r.falhas, (r.erros || []).slice(0, 20).join('\n')]);
@@ -91,6 +110,7 @@ export class Feeds {
           const norm = {};
           for (const [k, x] of Object.entries(v)) { const c = app.por.get(k); if (!c) throw new Erro(`Campo de destino desconhecido: ${k}`); norm[k] = c.tipo === 'ref' && !Array.isArray(x) && Number.isNaN(Number(x)) ? await this.porTitulo(w, c, x) : w.normalizar(c, x); }
           const chave = f.chave?.length && f.chave.every(k => !vazio(norm[k])) ? Object.fromEntries(f.chave.map(k => [k, norm[k]])) : null;
+          if (!chave && DE_FORA.includes(f.tipo)) throw new Erro('falta o valor que identifica o registro');
           let ex = null;
           if (chave) {
             /* Dois nós com o mesmo item: o segundo espera e encontra o registro do primeiro. */

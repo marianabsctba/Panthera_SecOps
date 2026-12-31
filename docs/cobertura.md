@@ -39,7 +39,7 @@ Comparação com o que a documentação pública do Archer descreve para respost
 | Mapas | Não | Há contagem por país e por instalação |
 | Exportação | Parte | CSV e XLSX. Impressão pelo navegador. Sem mala direta em Word |
 | Importação e alteração em massa | Sim | |
-| Feeds de dados | Parte | Webhook, HTTP, arquivo e RSS. Sem FTP, consulta a outro banco, JavaScript nem caixa de e-mail |
+| Feeds de dados | Parte | Webhook, HTTP, RSS, arquivo, SFTP, FTPS, FTP, caixa de e-mail (IMAP) e consulta a PostgreSQL, MySQL, SQL Server e Oracle. Sem JavaScript |
 | Pacotes entre ambientes | Sim | Com simulação antes de aplicar |
 | API REST | Parte | API própria e um conjunto no formato usado por integrações de GRC |
 | Login único e contas pelo provedor | Sim | SAML 2.0, OpenID Connect, LDAP e SCIM 2.0 |
